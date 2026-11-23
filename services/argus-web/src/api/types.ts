@@ -66,3 +66,49 @@ export interface ObservationList {
   count: number;
   observations: ObservationRow[];
 }
+
+export interface CredentialView {
+  id: string;
+  name: string;
+  kind: string;
+  hint: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface CredentialList {
+  count: number;
+  credentials: CredentialView[];
+}
+
+export interface AgentView {
+  id: string;
+  name: string;
+  description: string | null;
+  status: string;
+  version_count: number;
+  created_at: string;
+}
+
+export interface AgentList {
+  count: number;
+  agents: AgentView[];
+}
+
+export interface AgentVersionView {
+  id: string;
+  agent_id: string;
+  version: string;
+  spec_digest: string;
+  endpoint: string;
+  environment: string | null;
+  credential_id: string | null;
+  created_at: string;
+  /** 列表不返回 spec，详情才返回 */
+  spec?: Record<string, unknown> | null;
+}
+
+export interface AgentVersionList {
+  count: number;
+  versions: AgentVersionView[];
+}

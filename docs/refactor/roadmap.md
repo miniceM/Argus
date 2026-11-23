@@ -1,6 +1,6 @@
 # Argus 重构路线图：Python 侧缩为 Langfuse 桥接，Java 侧承接控制面
 
-> 状态：P0、P1 已落地；P2 决策已确认（2026-11-23）
+> 状态：P0、P1、P2-a 已落地；P2-b 待开工（2026-11-23）
 > 依据：`docs/product-boundaries.md`、`AGENTS.md` §2、`docs/usage-guide.md`
 
 ---
@@ -81,13 +81,39 @@ Langfuse
 
 ---
 
-### P2 · B 接管接入与冻结（第一个写阶段）
+### P2-a · Registry + 凭据（第一个写阶段）—— ✅ 已交付（2026-11-23）
 
 **范围**
 
-- Agent / AgentVersion / Credential 的注册与查询（含 `spec_digest` 口径）。
+- Agent / AgentVersion 注册与查询，`spec_digest` 与 Python 逐字节一致（含非 ASCII 转义）。
+- 凭据库：AES-256-GCM 信封、只进不出、被引用时禁止删除。Java 真正持有凭据，Vue 不再手输 pk/sk。
+- Vue 新增「Agent 与版本」「凭据」两页，直接调用 B 的写端点。
+
+**边界（2026-11-23 用户确认）**
+
+- **与 Langfuse 的所有交互只在 A 模块**；B 不引入 Langfuse SDK、不直连、不解析上游响应。
+- B 只负责外围业务：注册表、凭据、冻结声明、后续的编排与证据。
+
+**已交付的验收证据**
+
+- `make java-test`：36 passed，其中 5 个用例直接对比 Python 侧真实函数算出的摘要。
+- `python3 scripts/check_spec_digest_parity.py` 可随时重算期望值（AST 抽取真实实现，不复制算法）。
+- 冒烟：jarvis v1.0 的 `spec_digest` 与 Python 对同一 payload 的结果完全相同
+  （`0f77eec5…35cbb`）；Bridge 未启动时注册/凭据接口照常工作，证明无隐性耦合。
+
+**未完成（P2-b 的前置）**
+
+- Launch 冻结（Manifest 三契约 digest）需要移植 Evaluator 绑定与 QualityPolicy；
+  它们目前只在 Python 侧，属"测量语义"，不能凭印象重写。
+
+---
+
+### P2-b · Launch 冻结（四维 Manifest）—— 待开工
+
+**范围**
+
 - Launch 创建：四维冻结、Idempotency-Key、Manifest 生成。
-- Vue 控制台（`services/argus-web`）接入 B 的写端点。
+- 冻结内容：Dataset Snapshot（经 A）+ AgentVersion（B）+ Evaluators + QualityPolicy + Runner 身份。
 
 **关键约束**
 
@@ -177,7 +203,9 @@ Langfuse
 - 凭据转发（决策 1）：Bridge 侧头解析 + 按请求作用域 client；Java 侧 `LangfuseCredentials` 透传。
 - OTLP 出口（决策 2）：`/api/v1/otlp/projections`（上限 8 MiB、有界、不记录载荷）。
 - Vue 控制台骨架（决策 4）：连接自检、Score 候选、数据集快照、观测摘要四个只读页。
-- 尚未做：Java 侧的凭据持有/解密（P2 与 Registry 一起落地）。当前 Vue 通过页面输入转发，仅用于桥接期。
+- 凭据持有（决策 1，已完成于 P2-a）：Java 侧 AES-256-GCM 信封 + `credentials` 表 + 只进不出接口；
+  Vue 的「凭据」页直接写 B，不再需要手输 pk/sk 转发。
+- 端口划分：Agent **出站**凭据在 B 的凭据库；Langfuse **连接**凭据仍由 A 持有（B 只按请求转发）。
 
 ---
 

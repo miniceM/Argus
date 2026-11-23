@@ -4,12 +4,25 @@ server:
 spring:
   application:
     name: argus-java
+  datasource:
+    # 开发默认本地 H2（文件模式，MODE=PostgreSQL 保持 SQL 兼容）；生产改为
+    # ARGUS_DB_URL=jdbc:postgresql://host:5432/argus，无需改代码。
+    url: ${ARGUS_DB_URL:jdbc:h2:file:./data/argus-java;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE}
+    username: ${ARGUS_DB_USER:sa}
+    password: ${ARGUS_DB_PASSWORD:}
+  sql:
+    init:
+      # 不使用 Flyway：schema.sql 全部 IF NOT EXISTS，可重复执行。
+      mode: always
+      continue-on-error: false
 
 argus:
   bridge:
     # 指向 langfuse-bridge，而不是 Langfuse 本身
     base-url: ${ARGUS_BRIDGE_BASE_URL:http://localhost:8099}
     timeout: ${ARGUS_BRIDGE_TIMEOUT:10s}
+  # 凭据信封密钥（base64 的 32 字节）。不配置时凭据接口返回 503，不会明文落库。
+  credential-key: ${ARGUS_CREDENTIAL_KEY:}
 
 logging:
   level:

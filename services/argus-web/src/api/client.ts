@@ -1,9 +1,15 @@
 import { useCredentials } from "../stores/credentials";
 import type {
+  AgentList,
+  AgentVersionList,
+  AgentVersionView,
+  AgentView,
+  BridgeHealth,
   CandidateList,
   ConnectionView,
+  CredentialList,
+  CredentialView,
   DatasetSnapshot,
-  BridgeHealth,
   JavaHealth,
   ObservationList,
 } from "./types";
@@ -54,6 +60,14 @@ function encode(value: string): string {
   return encodeURIComponent(value);
 }
 
+function json<T>(path: string, method: string, body: unknown): Promise<T> {
+  return request<T>(path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 export const api = {
   health: () => request<JavaHealth>("/api/v1/bridge/health"),
   upstreamHealth: () => request<BridgeHealth>("/api/v1/bridge/health/upstream"),
@@ -67,6 +81,20 @@ export const api = {
   },
   observations: (traceId: string) =>
     request<ObservationList>("/api/v1/bridge/observations?trace_id=" + encode(traceId)),
+
+  credentials: () => request<CredentialList>("/api/v1/credentials"),
+  createCredential: (body: { name: string; kind: string; secret: Record<string, string> }) =>
+    json<CredentialView>("/api/v1/credentials", "POST", body),
+  deleteCredential: (id: string) => request<void>("/api/v1/credentials/" + encode(id), { method: "DELETE" }),
+
+  agents: () => request<AgentList>("/api/v1/agents"),
+  createAgent: (body: { id?: string; name: string; description?: string }) =>
+    json<AgentView>("/api/v1/agents", "POST", body),
+  versions: (agentId: string) =>
+    request<AgentVersionList>("/api/v1/agents/" + encode(agentId) + "/versions"),
+  createVersion: (agentId: string, body: Record<string, unknown>) =>
+    json<AgentVersionView>("/api/v1/agents/" + encode(agentId) + "/versions", "POST", body),
+  version: (versionId: string) => request<AgentVersionView>("/api/v1/agent-versions/" + encode(versionId)),
 };
 
 export function describeError(error: unknown): string {

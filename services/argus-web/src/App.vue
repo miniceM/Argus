@@ -12,6 +12,8 @@ const { complete, partial } = useCredentials();
         <small>Java 控制面 · 桥接模式</small>
       </div>
       <RouterLink class="nav-item" to="/connection">连接与凭据</RouterLink>
+      <RouterLink class="nav-item" to="/agents">Agent 与版本</RouterLink>
+      <RouterLink class="nav-item" to="/credentials">凭据</RouterLink>
       <RouterLink class="nav-item" to="/candidates">Score 候选</RouterLink>
       <RouterLink class="nav-item" to="/dataset">数据集快照</RouterLink>
       <RouterLink class="nav-item" to="/observations">观测摘要</RouterLink>

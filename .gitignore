@@ -12,3 +12,8 @@ __pycache__/
 # Issue #213 local credentials and evidence
 examples/flowise/.runtime/
 .env.flowise
+
+# 重构期本地数据（不提交）
+/task/
+services/argus-java/target/
+.workbuddy/

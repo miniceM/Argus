@@ -1,0 +1,16 @@
+server:
+  port: ${ARGUS_JAVA_PORT:8090}
+
+spring:
+  application:
+    name: argus-java
+
+argus:
+  bridge:
+    # 指向 langfuse-bridge，而不是 Langfuse 本身
+    base-url: ${ARGUS_BRIDGE_BASE_URL:http://localhost:8099}
+    timeout: ${ARGUS_BRIDGE_TIMEOUT:10s}
+
+logging:
+  level:
+    com.argus: INFO

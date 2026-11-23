@@ -1,0 +1,61 @@
+# langfuse-bridge（A 模块）
+
+唯一持有 Langfuse SDK 的进程。给 Java 控制面（`services/argus-java`）提供稳定的 HTTP 读接口。
+
+完整契约见 [`docs/langfuse-bridge-api.md`](../../docs/langfuse-bridge-api.md)，阶段规划见
+[`docs/refactor/roadmap.md`](../../docs/refactor/roadmap.md)。
+
+## 职责边界
+
+做：用服务端凭据访问 Langfuse、规范化返回、统一错误信封。
+
+不做：落库、质量判定、业务编排、缓存业务事实、回显凭据。
+
+## 目录
+
+```text
+app/config.py    环境变量解析与 origin 校验
+app/gateway.py   Langfuse SDK 的唯一使用点（tracing_enabled=False，不注册 TracerProvider）
+app/models.py    对外响应模型
+app/main.py      FastAPI 路由与错误处理
+tests/           9 个用例，全部使用假客户端，不发真实网络请求
+```
+
+## 本地运行
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+
+cp .env.example .env            # 填入 BASE_URL / PUBLIC_KEY / SECRET_KEY
+set -a && . ./.env && set +a
+
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8099
+```
+
+- 文档：http://127.0.0.1:8099/docs
+- 自检：`curl -s localhost:8099/healthz`
+- 连接校验：`curl -s localhost:8099/api/v1/connection`
+
+## 测试
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+## 环境变量
+
+| 变量 | 必填 | 说明 |
+|---|---|---|
+| `LANGFUSE_BASE_URL`（或 `LANGFUSE_HOST`） | 是 | 纯 origin，不得带路径/查询串 |
+| `LANGFUSE_PUBLIC_KEY` | 是 | 服务端凭据，不落日志 |
+| `LANGFUSE_SECRET_KEY` | 是 | 同上 |
+| `LANGFUSE_PROJECT_ID` | 否 | 配置则强校验；不配置要求凭据仅可见一个项目 |
+| `BRIDGE_UPSTREAM_TIMEOUT_SECONDS` | 否 | 上游超时，默认 30 |
+
+## 新增端点时的规矩
+
+1. 只加读取能力；写入（如 OTLP 投影）必须单独评审并带边界（有界重试、限流）。
+2. 返回值必须是可直接被 Java 反序列化的纯 JSON，不用 Python 特有类型。
+3. 任何上游异常都要经过 `_translate` 归一为稳定 `code`，不得把上游原文塞进 `message`。
+4. 新端点必须有假客户端的单测；不要在单测里连真实 Langfuse。

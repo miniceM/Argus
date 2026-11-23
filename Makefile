@@ -60,3 +60,21 @@ console-test:
 # first, the suite silently tests the previous bundle.
 console-e2e: console-build
 	pnpm --dir services/console test:e2e
+
+# ---- 重构阶段：Langfuse Bridge (A) 与 Java 控制面 (B) ----
+# 两者独立于现有 Runner 门禁，互不影响；迁移完成后才并入主校验。
+
+bridge-install:
+	cd services/langfuse-bridge && python3 -m venv .venv && .venv/bin/pip install -q -r requirements-dev.txt
+
+bridge-dev:
+	cd services/langfuse-bridge && .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8099 --reload
+
+bridge-test:
+	cd services/langfuse-bridge && .venv/bin/python -m pytest -q
+
+java-test:
+	cd services/argus-java && mvn -q test
+
+java-run:
+	cd services/argus-java && mvn -q spring-boot:run

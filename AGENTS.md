@@ -116,6 +116,8 @@ CI/CD    = 构建/部署/灰度/回滚与最终发布授权
 | 子系统 | 路径 | 语言 / 栈 | 事实来源 |
 |---|---|---|---|
 | Eval Runner（控制面） | `services/eval-runner/` | Python 3.12 / FastAPI / SQLAlchemy / psycopg / Redis | `app/`、`docs/openapi.json` |
+| Langfuse Bridge（重构 A 模块） | `services/langfuse-bridge/` | Python 3.12+ / FastAPI / Langfuse SDK | `app/gateway.py`、`docs/langfuse-bridge-api.md` |
+| Java 控制面（重构 B 模块） | `services/argus-java/` | Java 21 / Spring Boot 3.4 / Maven | `pom.xml`、`docs/refactor/roadmap.md` |
 | Console（管理前端） | `services/console/` | TypeScript / React / Vite / Vitest / Playwright / pnpm | `src/features/`、`e2e/` |
 | Demo Agent（被测样例） | `services/demo-agent/` | Python / FastAPI | `services/demo-agent/app.py` |
 | Langfuse i18n 镜像 | `deploy/langfuse/` | Dockerfile / Patch / Node 脚本 | `deploy/langfuse/README.md` |
@@ -187,6 +189,21 @@ Agent v2: overall_pass = 6 / 6
 ```
 
 由 `tests/test_expected_pass_rate.py` 保护。业务预期确需变更时 MUST 说明原因；禁止仅为通过测试修改基线。
+
+### 4.6 重构模块的独立门禁
+
+重构期（`docs/refactor/roadmap.md` P0–P5）两个新模块自带门禁，尚未并入 `make validate`：
+
+```bash
+make bridge-test    # services/langfuse-bridge：pytest，全部使用假客户端
+make java-test      # services/argus-java：mvn test
+```
+
+- 两者 MUST 在涉及各自改动的 PR 中通过；`make validate` 的 8 步仍以现有 Runner/Console 为准。
+- Bridge 的响应契约变更 MUST 同步 `docs/langfuse-bridge-api.md`，且 `snapshot_digest` 口径变化属破坏性变更。
+- Java 侧 MUST NOT 引入 Langfuse SDK 或直连 Langfuse；所有 Langfuse 访问经 Bridge。
+- 迁移阶段完成后，再把两个门禁并入 `make validate`（P5）。
+
 
 ---
 

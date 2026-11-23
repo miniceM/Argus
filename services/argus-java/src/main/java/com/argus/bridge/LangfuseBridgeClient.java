@@ -1,7 +1,9 @@
 package com.argus.bridge;
 
+import com.argus.bridge.model.CandidateList;
 import com.argus.bridge.model.ConnectionView;
 import com.argus.bridge.model.DatasetSnapshot;
+import com.argus.bridge.model.ObservationList;
 import com.argus.bridge.model.ScoreList;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -60,6 +62,24 @@ public class LangfuseBridgeClient {
             builder.queryParam("limit", limit);
         }
         return get(builder.build().encode().toUri(), ScoreList.class);
+    }
+
+    public CandidateList candidates(String environment) {
+        URI uri = UriComponentsBuilder.fromPath("/api/v1/managed-score-candidates")
+                .queryParam("environment", environment)
+                .build()
+                .encode()
+                .toUri();
+        return get(uri, CandidateList.class);
+    }
+
+    public ObservationList observations(String traceId, Integer limit) {
+        UriComponentsBuilder builder = UriComponentsBuilder.fromPath("/api/v1/observations")
+                .queryParam("trace_id", traceId);
+        if (limit != null) {
+            builder.queryParam("limit", limit);
+        }
+        return get(builder.build().encode().toUri(), ObservationList.class);
     }
 
     private <T> T get(URI uri, Class<T> type) {

@@ -65,3 +65,45 @@ class ErrorBody(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: ErrorBody
+
+
+class ScoreCandidate(BaseModel):
+    """一个可被本次评测引用的托管 Score 候选。
+
+    verified=False 表示该 Rule 尚未产生过真实 EVAL Score，score_name 需人工填写。
+    """
+
+    rule_id: str
+    evaluator_id: str
+    evaluator_name: str
+    evaluator_type: str
+    data_type: str | None = None
+    score_name: str | None = None
+    verified: bool
+    enabled: bool
+    sampling: float
+
+
+class CandidateList(BaseModel):
+    environment: str
+    count: int
+    candidates: list[ScoreCandidate] = Field(default_factory=list)
+
+
+class ObservationRow(BaseModel):
+    """观测摘要。刻意不返回 input/output，避免业务载荷穿过桥接层。"""
+
+    observation_id: str
+    trace_id: str | None = None
+    name: str | None = None
+    type: str | None = None
+    parent_observation_id: str | None = None
+    start_time: str | None = None
+    end_time: str | None = None
+    level: str | None = None
+    environment: str | None = None
+
+
+class ObservationList(BaseModel):
+    count: int
+    observations: list[ObservationRow] = Field(default_factory=list)

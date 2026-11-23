@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.config import Settings  # noqa: E402
-from app.gateway import LangfuseGateway  # noqa: E402
+from app.gateway import LangfuseGateway, clear_candidates_cache  # noqa: E402
 from app.main import app, get_gateway  # noqa: E402
 
 
@@ -20,13 +21,26 @@ class _Obj:
         self.__dict__.update(kwargs)
 
 
+class _Dto(_Obj):
+    """带 model_dump 的对象，模拟 SDK 生成的 pydantic 模型。"""
+
+    def model_dump(self):
+        return dict(self.__dict__)
+
+
 class _FakeApi:
-    def __init__(self, projects=None, scores=None, error=None):
+    def __init__(self, projects=None, scores=None, error=None, rules=None, evaluators=None, observations=None):
         self._projects = projects or []
         self._scores = scores or []
         self._error = error
+        self._rules = rules or []
+        self._evaluators = evaluators or []
+        self._observations = observations or []
         self.projects = _Obj(get=self._get_projects)
         self.scores_v3 = _Obj(get_many_v3=self._get_scores)
+        self.evaluation_rules = _Obj(list=lambda **_: _Obj(data=self._rules, meta=_Obj(cursor=None)))
+        self.evaluators = _Obj(list=lambda **_: _Obj(data=self._evaluators, meta=_Obj(cursor=None)))
+        self.observations = _Obj(get_many=lambda **_: _Obj(data=self._observations))
 
     def _get_projects(self, **_):
         if self._error:
@@ -74,8 +88,10 @@ def _client(gateway: LangfuseGateway) -> TestClient:
 
 @pytest.fixture(autouse=True)
 def _clear_overrides():
+    clear_candidates_cache()
     yield
     app.dependency_overrides.clear()
+    clear_candidates_cache()
 
 
 def test_healthz_reports_configuration_state():
@@ -171,6 +187,97 @@ def test_scores_are_normalized_with_provenance():
     assert score["value"] is True
     assert score["evaluation_rule_id"] == "rule-1"
     assert score["observation_id"] == "obs-1"
+
+
+
+    gateway = LangfuseGateway(_settings())
+    gateway._client = _FakeLangfuse(_FakeApi(error=_UpstreamHttpError(401)))
+    with _client(gateway) as client:
+        response = client.get("/api/v1/scores", params={"trace_id": "t"})
+    assert response.status_code == 502
+    body = response.json()
+    assert body["error"]["code"] == "LANGFUSE_AUTH_FAILED"
+    assert "sk-lf-test" not in response.text
+
+
+def _managed_rule(**overrides):
+    rule = {
+        "id": "rule-1",
+        "enabled": True,
+        "sampling": 1.0,
+        "filter": [
+            {"column": "environment", "operator": "any of", "value": ["poc"]},
+            {"column": "name", "operator": "any of", "value": ["remote-agent-http"]},
+        ],
+        "evaluator_assignments": [{"evaluator_id": "eval-1"}],
+    }
+    rule.update(overrides)
+    return _Dto(**rule)
+
+
+def test_candidates_endpoint_reports_verified_and_unverified():
+    evaluators = [
+        _Dto(
+            id="eval-1",
+            name="answer judge",
+            type="llm_as_judge",
+            status="active",
+            paused_at=None,
+            output_definition={"data_type": "BOOLEAN"},
+        )
+    ]
+    scores = [
+        _Dto(
+            name="answer_ok",
+            data_type="BOOLEAN",
+            source="EVAL",
+            environment="poc",
+            timestamp="2026-11-01T00:00:00+00:00",
+            metadata={"evaluation_rule_id": "rule-1", "evaluator_id": "eval-1"},
+        )
+    ]
+    gateway = LangfuseGateway(_settings())
+    gateway._client = _FakeLangfuse(_FakeApi(rules=[_managed_rule()], evaluators=evaluators, scores=scores))
+    with _client(gateway) as client:
+        body = client.get("/api/v1/managed-score-candidates", params={"environment": "poc"}).json()
+    assert body["count"] == 1
+    candidate = body["candidates"][0]
+    assert candidate["verified"] is True
+    assert candidate["score_name"] == "answer_ok"
+    assert candidate["data_type"] == "boolean"
+
+
+def test_candidates_endpoint_requires_environment():
+    gateway = LangfuseGateway(_settings())
+    gateway._client = _FakeLangfuse(_FakeApi())
+    with _client(gateway) as client:
+        response = client.get("/api/v1/managed-score-candidates", params={"environment": "  "})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "INVALID_ENVIRONMENT"
+
+
+def test_observations_endpoint_hides_payloads():
+    item = _Dto(
+        id="obs-1",
+        trace_id="trace-1",
+        name="remote-agent-http",
+        type="TOOL",
+        parent_observation_id=None,
+        start_time=datetime(2026, 11, 1, tzinfo=UTC),
+        end_time=None,
+        level=None,
+        environment="poc",
+        input={"secret": "should-not-leak"},
+        output={"answer": "should-not-leak"},
+    )
+    gateway = LangfuseGateway(_settings())
+    gateway._client = _FakeLangfuse(_FakeApi(observations=[item]))
+    with _client(gateway) as client:
+        response = client.get("/api/v1/observations", params={"trace_id": "trace-1"})
+    body = response.json()
+    assert body["count"] == 1
+    assert body["observations"][0]["name"] == "remote-agent-http"
+    assert "should-not-leak" not in response.text
 
 
 def test_upstream_auth_failure_is_mapped_without_leaking_details():

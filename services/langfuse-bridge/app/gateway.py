@@ -1,14 +1,36 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import time
 from datetime import UTC, datetime
 from typing import Any
 
+from .candidates import build_candidates
 from .config import Settings
-from .models import ConnectionResponse, DatasetItem, DatasetSnapshot, ScoreList, ScoreRow
+from .models import (
+    CandidateList,
+    ConnectionResponse,
+    DatasetItem,
+    DatasetSnapshot,
+    ObservationList,
+    ObservationRow,
+    ScoreCandidate,
+    ScoreList,
+    ScoreRow,
+)
 
 BRIDGE_VERSION = "0.1.0"
+
+
+CANDIDATES_CACHE_TTL_SECONDS = 30.0
+_MAX_PAGES = 100
+_CANDIDATES_CACHE: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]]]] = {}
+
+
+def clear_candidates_cache() -> None:
+    _CANDIDATES_CACHE.clear()
 
 
 class BridgeError(Exception):
@@ -177,7 +199,104 @@ class LangfuseGateway:
         rows = [self._normalize_score(row) for row in (page.data or [])]
         return ScoreList(count=len(rows), scores=rows)
 
+    def list_candidates(self, environment: str) -> CandidateList:
+        env = (environment or "").strip().lower()
+        if not env:
+            raise BridgeError("INVALID_ENVIRONMENT", "environment 不能为空", 400)
+        cache_key = (self._settings.base_url, self._settings.project_id, env)
+        cached = _CANDIDATES_CACHE.get(cache_key)
+        now = time.monotonic()
+        if cached is not None and (now - cached[0]) < CANDIDATES_CACHE_TTL_SECONDS:
+            rows = copy.deepcopy(cached[1])
+            return CandidateList(
+                environment=env, count=len(rows), candidates=[ScoreCandidate.model_validate(row) for row in rows]
+            )
+
+        client = self._lf()
+        try:
+            rules = [
+                rule.model_dump()
+                for rule in self._collect(lambda cursor: client.api.evaluation_rules.list(limit=100, cursor=cursor))
+            ]
+            evaluators = [
+                item.model_dump()
+                for item in self._collect(lambda cursor: client.api.evaluators.list(limit=100, cursor=cursor))
+            ]
+            scores = self._collect_scores(client, env)
+        except Exception as exc:  # noqa: BLE001
+            raise self._translate(exc, "CANDIDATES_FETCH_FAILED") from None
+
+        rows = build_candidates(rules=rules, evaluators=evaluators, scores=scores, environment=env)
+        _CANDIDATES_CACHE[cache_key] = (now, copy.deepcopy(rows))
+        return CandidateList(
+            environment=env, count=len(rows), candidates=[ScoreCandidate.model_validate(row) for row in rows]
+        )
+
+    def list_observations(self, *, trace_id: str, limit: int = 100) -> ObservationList:
+        client = self._lf()
+        try:
+            page = client.api.observations.get_many(
+                trace_id=trace_id,
+                limit=max(1, min(limit, 200)),
+                fields="core,basic",
+                request_options={"max_retries": 0},
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise self._translate(exc, "OBSERVATIONS_FETCH_FAILED") from None
+        rows = [self._normalize_observation(item) for item in (page.data or [])]
+        return ObservationList(count=len(rows), observations=rows)
+
     # ---- 内部 ----
+
+    @staticmethod
+    def _collect(fetch_page: Any) -> list[Any]:
+        """按游标翻页，带上限；游标重复即视为上游异常并停止。"""
+        items: list[Any] = []
+        cursor: str | None = None
+        seen: set[str] = set()
+        for _ in range(_MAX_PAGES):
+            page = fetch_page(cursor)
+            items.extend(getattr(page, "data", None) or [])
+            next_cursor = getattr(getattr(page, "meta", None), "cursor", None)
+            if not next_cursor:
+                return items
+            if next_cursor in seen:
+                return items
+            seen.add(next_cursor)
+            cursor = next_cursor
+        return items
+
+    def _collect_scores(self, client: Any, environment: str) -> list[dict[str, Any]]:
+        def fetch(cursor: str | None):
+            return client.api.scores_v3.get_many_v3(
+                environment=environment,
+                source="EVAL",
+                fields="details,subject",
+                limit=100,
+                cursor=cursor,
+                request_options={"max_retries": 0},
+            )
+
+        return [row.model_dump() for row in self._collect(fetch)]
+
+    @staticmethod
+    def _normalize_observation(item: Any) -> ObservationRow:
+        def _text(value: Any) -> str | None:
+            if value is None:
+                return None
+            return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+        return ObservationRow(
+            observation_id=str(getattr(item, "id", "")),
+            trace_id=_text(getattr(item, "trace_id", None)),
+            name=getattr(item, "name", None),
+            type=_text(getattr(item, "type", None)),
+            parent_observation_id=getattr(item, "parent_observation_id", None),
+            start_time=_text(getattr(item, "start_time", None)),
+            end_time=_text(getattr(item, "end_time", None)),
+            level=_text(getattr(item, "level", None)),
+            environment=getattr(item, "environment", None),
+        )
 
     @staticmethod
     def _normalize_score(row: Any) -> ScoreRow:

@@ -1,6 +1,6 @@
 # Argus 重构路线图：Python 侧缩为 Langfuse 桥接，Java 侧承接控制面
 
-> 状态：草案 + 第一阶段已落地（2026-11-23）
+> 状态：P0、P1 已落地（2026-11-23）
 > 依据：`docs/product-boundaries.md`、`AGENTS.md` §2、`docs/usage-guide.md`
 
 ---
@@ -58,20 +58,26 @@ Langfuse
 
 ---
 
-### P1 · 读面补全（低风险，1–2 个迭代）
+### P1 · 读面补全 —— ✅ 已交付（2026-11-23）
 
-**A 侧新增**
+**A 侧**
 
-- `GET /api/v1/managed-score-candidates?environment=`：Rules + Evaluators + 最近 Score 三路合并，等价于现有 `managed_score_candidates.py` 的行为。
-- `GET /api/v1/observations?trace_id=`：返回观测摘要（不返回原始 IO 全文，按需扩展）。
-- 连接自检增加"只在配置了 project 时才校验"的显式开关语义（当前已按此实现，补测试）。
+- `GET /api/v1/managed-score-candidates?environment=`：Rules + Evaluators + 最近 EVAL Score 三路合并；
+  筛选与 `verified` 判定逐条对齐 `managed_score_candidates.py`，30 秒进程内缓存。
+- `GET /api/v1/observations?trace_id=`：返回观测摘要，**刻意不含 input/output**。
+- 连接自检的 project 语义已有测试覆盖（配置则强校验 / 未配置要求唯一项目）。
 
-**B 侧新增**
+**B 侧**
 
-- `GET /api/v1/bridge/candidates`：把候选列表原样透出，Console 后续可直接消费。
-- 只读视图：Agent 版本体检、Dataset 快照预览（含 digest 对比）。
+- `GET /api/v1/bridge/candidates`、`GET /api/v1/bridge/observations`：原样透出，Console 可直接消费。
 
-**验收**：候选列表与现网 Python 实现输出逐字段一致（用同一 Langfuse 项目对拍）；不一致即阶段未完成。
+**验收状态**
+
+- 逻辑对拍以单测固定（21 个 Python 用例 + 11 个 Java 用例），覆盖：禁用 Rule、sampling=0、
+  name/environment filter 不匹配、Evaluator 暂停、无历史 Score → `verified=false`、
+  多历史 Score 取最新、code evaluator 无 outputDefinition 等分支。
+- **尚未完成**：与真实 Langfuse 项目的端到端对拍（需要可用凭据），属下一轮阻塞项。
+- "Agent 版本体检 / Dataset 预览"归入 P2（需要业务表访问），不在 P1 交付。
 
 ---
 

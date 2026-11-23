@@ -7,8 +7,10 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import com.argus.bridge.model.CandidateList;
 import com.argus.bridge.model.ConnectionView;
 import com.argus.bridge.model.DatasetSnapshot;
+import com.argus.bridge.model.ObservationList;
 import com.argus.bridge.model.ScoreList;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -108,5 +110,42 @@ class LangfuseBridgeClientTest {
                     assertThat(ex.code()).isEqualTo("BRIDGE_UNAVAILABLE");
                     assertThat(ex.upstreamStatus()).isEqualTo(502);
                 });
+    }
+
+    @Test
+    void readsManagedScoreCandidatesIncludingUnverified() {
+        server.expect(requestTo("http://bridge.test/api/v1/managed-score-candidates?environment=poc"))
+                .andRespond(withSuccess("""
+                        {"environment":"poc","count":2,"candidates":[
+                          {"rule_id":"r-1","evaluator_id":"e-1","evaluator_name":"judge","evaluator_type":"llm_as_judge",
+                           "data_type":"boolean","score_name":"answer_ok","verified":true,"enabled":true,"sampling":1.0},
+                          {"rule_id":"r-2","evaluator_id":"e-2","evaluator_name":"code","evaluator_type":"code",
+                           "data_type":null,"score_name":null,"verified":false,"enabled":true,"sampling":1.0}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        CandidateList list = client.candidates("poc");
+
+        assertThat(list.count()).isEqualTo(2);
+        assertThat(list.candidates().get(0).verified()).isTrue();
+        assertThat(list.candidates().get(0).scoreName()).isEqualTo("answer_ok");
+        assertThat(list.candidates().get(1).verified()).isFalse();
+        assertThat(list.candidates().get(1).scoreName()).isNull();
+        server.verify();
+    }
+
+    @Test
+    void readsObservationSummaries() {
+        server.expect(requestTo("http://bridge.test/api/v1/observations?trace_id=t-1&limit=20"))
+                .andRespond(withSuccess("""
+                        {"count":1,"observations":[{"observation_id":"o-1","trace_id":"t-1","name":"remote-agent-http",
+                         "type":"TOOL","parent_observation_id":null,"start_time":"2026-11-01T00:00:00Z",
+                         "end_time":null,"level":null,"environment":"poc"}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        ObservationList list = client.observations("t-1", 20);
+
+        assertThat(list.count()).isEqualTo(1);
+        assertThat(list.observations().get(0).name()).isEqualTo("remote-agent-http");
+        server.verify();
     }
 }

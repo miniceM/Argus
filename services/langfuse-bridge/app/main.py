@@ -9,7 +9,16 @@ from fastapi.responses import JSONResponse
 
 from .config import load_settings
 from .gateway import BRIDGE_VERSION, BridgeError, LangfuseGateway
-from .models import ConnectionResponse, DatasetSnapshot, ErrorBody, ErrorResponse, HealthResponse, ScoreList
+from .models import (
+    CandidateList,
+    ConnectionResponse,
+    DatasetSnapshot,
+    ErrorBody,
+    ErrorResponse,
+    HealthResponse,
+    ObservationList,
+    ScoreList,
+)
 
 logger = logging.getLogger("langfuse_bridge")
 
@@ -91,3 +100,28 @@ def scores(
         source=source,
         limit=limit,
     )
+
+
+@app.get(
+    "/api/v1/managed-score-candidates",
+    response_model=CandidateList,
+    summary="发现可用于本次评测的托管 Score 候选",
+)
+def candidates(
+    environment: str = Query(..., min_length=1, max_length=64),
+    gateway: LangfuseGateway = Depends(get_gateway),
+) -> CandidateList:
+    """只读发现，不创建/修改远端配置，也不代表采纳资格。
+
+    verified=false 表示该 Rule 尚未产生过真实 EVAL Score，名称需人工填写。
+    """
+    return gateway.list_candidates(environment)
+
+
+@app.get("/api/v1/observations", response_model=ObservationList, summary="按 trace 读取观测摘要")
+def observations(
+    trace_id: str = Query(..., min_length=1),
+    limit: int = Query(default=100, ge=1, le=200),
+    gateway: LangfuseGateway = Depends(get_gateway),
+) -> ObservationList:
+    return gateway.list_observations(trace_id=trace_id, limit=limit)

@@ -5,9 +5,9 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 
 阶段规划见 [`docs/refactor/roadmap.md`](../../docs/refactor/roadmap.md)。
 
-## 当前阶段（P0）
+## 当前阶段（P1）
 
-只提供桥接连通性的最小验证面，不含评测业务语义：
+桥接连通性 + 只读面。仍不含评测业务语义（Registry / Launch / 证据在 P2 起逐步接管）：
 
 | 端点 | 说明 |
 |---|---|
@@ -15,6 +15,8 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 | `GET /api/v1/bridge/connection` | 经桥接校验 Langfuse 凭据与目标项目 |
 | `GET /api/v1/bridge/datasets/{name}?version=` | 经桥接读取已冻结数据集快照 |
 | `GET /api/v1/bridge/scores?trace_id=&source=` | 经桥接读取 Score 行 |
+| `GET /api/v1/bridge/candidates?environment=` | 托管 Score 候选（含 verified 标记） |
+| `GET /api/v1/bridge/observations?trace_id=` | 观测摘要（不含业务载荷） |
 
 ## 目录
 
@@ -33,7 +35,7 @@ web/ApiExceptionHandler.java      错误信封投影
 # 先起桥接（另一个终端）
 #   cd services/langfuse-bridge && .venv/bin/uvicorn app.main:app --port 8099
 
-mvn -q test
+mvn -q test        # 11 个用例
 mvn -q spring-boot:run        # 默认 :8090
 ```
 

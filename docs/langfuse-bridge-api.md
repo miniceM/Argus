@@ -41,7 +41,9 @@ Bridge 是**唯一**持有 Langfuse SDK 的进程。它只做三件事：
 | `LANGFUSE_PROJECT_MISMATCH` | 409 | 配置的 project 与凭据可访问项目不一致 |
 | `LANGFUSE_PROJECT_AMBIGUOUS` | 409 | 未配置 project 且凭据可见多个项目 |
 | `INVALID_DATASET_VERSION` | 400 | 版本不是 UTC 时间戳 |
+| `INVALID_ENVIRONMENT` | 400 | `environment` 为空或仅空白 |
 | `DATASET_FETCH_FAILED` / `SCORES_FETCH_FAILED` | 502 | 其他上游失败 |
+| `CANDIDATES_FETCH_FAILED` / `OBSERVATIONS_FETCH_FAILED` | 502 | 候选/观测拉取失败 |
 | `BRIDGE_INTERNAL` | 500 | 桥接自身异常（不返回堆栈） |
 
 > Java 侧不得依赖 `message` 文案做分支判断，只看 `code`。
@@ -143,6 +145,67 @@ snapshot_digest = hex(sha256(canonical.encode("utf-8")))
 - `data_type` 保持 Langfuse 原样大写（`BOOLEAN` / `NUMERIC` / `CATEGORICAL` / `TEXT`），**不做隐式转换**。
 - `value` 保留原始类型：真实 `false` 就是布尔 `false`，不是 `0`。
 - 只透出采纳必需的 provenance 三字段，不透传整块 `metadata`。
+
+### 3.5 `GET /api/v1/managed-score-candidates?environment=`
+
+只读发现可用于本次评测的托管 Score 候选。语义与 `eval-runner` 的
+`managed_score_candidates.py` 一致，逐条对拍通过后才允许切换。
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `environment` | 是 | 本次 Launch 的环境；用于匹配 Rule 的 environment filter |
+
+筛选规则（全部满足才入选）：
+
+1. Rule `enabled=true` 且 `sampling > 0`；
+2. Rule 的 `filter` 同时包含 `name = remote-agent-http` 与 `environment = <入参>`；
+3. Evaluator 存在、`status=active` 且未 `paused`；
+4. 一个 Rule 的每个 `evaluatorAssignment` 产出一条候选。
+
+```json
+{
+  "environment": "poc",
+  "count": 2,
+  "candidates": [
+    {
+      "rule_id": "r-1", "evaluator_id": "e-1", "evaluator_name": "answer judge",
+      "evaluator_type": "llm_as_judge", "data_type": "boolean",
+      "score_name": "answer_ok", "verified": true, "enabled": true, "sampling": 1.0
+    },
+    {
+      "rule_id": "r-2", "evaluator_id": "e-2", "evaluator_name": "code check",
+      "evaluator_type": "code", "data_type": null,
+      "score_name": null, "verified": false, "enabled": true, "sampling": 1.0
+    }
+  ]
+}
+```
+
+**`verified` 的含义**：只有在该 Rule 真实产生过 `source=EVAL` 的 Score 时，才能拿到
+`score_name` / `data_type`（取最新一条）。`verified=false` 表示该 Rule 尚未跑过，
+名称必须人工填写；这种情况不能假装"已确认"。
+
+> 候选列表**不是**采纳资格：执行后的采纳仍需按 Score metadata 逐字校验
+> `evaluation_rule_id` / `evaluator_id` / `dataType` / `projectId`。
+
+**缓存**：进程内 30 秒 TTL（键 = base_url + project + environment）。打开页面不会每次打上游。
+
+### 3.6 `GET /api/v1/observations?trace_id=&limit=`
+
+按 trace 读取观测摘要，用于排查"Rule 为什么没命中"。
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `trace_id` | 是 | |
+| `limit` | 否 | 默认 100，上限 200 |
+
+```json
+{"count": 1, "observations": [{"observation_id": "o-1", "trace_id": "t-1",
+  "name": "remote-agent-http", "type": "TOOL", "parent_observation_id": null,
+  "start_time": "2026-11-01T00:00:00+00:00", "end_time": null, "level": null, "environment": "poc"}]}
+```
+
+**刻意不返回 `input` / `output`**：业务载荷不穿过桥接层，需要时按需单开端点并评估脱敏。
 
 ---
 

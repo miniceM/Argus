@@ -14,11 +14,12 @@
 ## 目录
 
 ```text
-app/config.py    环境变量解析与 origin 校验
-app/gateway.py   Langfuse SDK 的唯一使用点（tracing_enabled=False，不注册 TracerProvider）
-app/models.py    对外响应模型
-app/main.py      FastAPI 路由与错误处理
-tests/           9 个用例，全部使用假客户端，不发真实网络请求
+app/config.py      环境变量解析与 origin 校验
+app/gateway.py     Langfuse SDK 的唯一使用点（tracing_enabled=False，不注册 TracerProvider）
+app/candidates.py  候选发现的纯函数（与 eval-runner 同语义，便于逐条对拍）
+app/models.py      对外响应模型
+app/main.py        FastAPI 路由与错误处理
+tests/             21 个用例，全部使用假客户端，不发真实网络请求
 ```
 
 ## 本地运行
@@ -36,12 +37,25 @@ set -a && . ./.env && set +a
 - 文档：http://127.0.0.1:8099/docs
 - 自检：`curl -s localhost:8099/healthz`
 - 连接校验：`curl -s localhost:8099/api/v1/connection`
+- 候选发现：`curl -s "localhost:8099/api/v1/managed-score-candidates?environment=poc"`
+- 观测摘要：`curl -s "localhost:8099/api/v1/observations?trace_id=<trace>"`
 
 ## 测试
 
 ```bash
 .venv/bin/python -m pytest -q
 ```
+
+## 端点
+
+| 端点 | 说明 |
+|---|---|
+| `GET /healthz` | 存活与配置状态 |
+| `GET /api/v1/connection` | 凭据与目标项目自检 |
+| `GET /api/v1/datasets/{name}` | 冻结数据集快照（digest 口径与 Runner 一致） |
+| `GET /api/v1/scores` | 按 trace/observation 读 Score |
+| `GET /api/v1/managed-score-candidates` | 托管 Score 候选（30s 缓存，verified 语义见契约） |
+| `GET /api/v1/observations` | 观测摘要（不含 input/output） |
 
 ## 环境变量
 

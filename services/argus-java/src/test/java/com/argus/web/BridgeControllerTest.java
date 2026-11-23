@@ -9,7 +9,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.argus.bridge.BridgeException;
 import com.argus.bridge.LangfuseBridgeClient;
+import com.argus.bridge.model.CandidateList;
 import com.argus.bridge.model.ConnectionView;
+import com.argus.bridge.model.ScoreCandidate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -53,5 +55,16 @@ class BridgeControllerTest {
         mockMvc.perform(get("/api/v1/bridge/datasets/demo"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code").value("LANGFUSE_NOT_FOUND"));
+    }
+
+    @Test
+    void exposesCandidates() throws Exception {
+        given(client.candidates("poc")).willReturn(new CandidateList("poc", 1, java.util.List.of(
+                new ScoreCandidate("r-1", "e-1", "judge", "llm_as_judge", "boolean", "answer_ok", true, true, 1.0))));
+
+        mockMvc.perform(get("/api/v1/bridge/candidates").param("environment", "poc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.candidates[0].rule_id").value("r-1"))
+                .andExpect(jsonPath("$.candidates[0].verified").value(true));
     }
 }

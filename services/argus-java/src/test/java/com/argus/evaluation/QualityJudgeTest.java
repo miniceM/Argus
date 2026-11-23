@@ -86,7 +86,7 @@ class QualityJudgeTest {
     }
 
     @Test
-    @DisplayName("Launch 汇总：任一用例缺证据即 UNKNOWN；空结果集也是 UNKNOWN")
+    @DisplayName("Launch 汇总：FAIL 优先于 UNKNOWN；只有全部 PASS 才是 PASS")
     void aggregatesLaunchDecision() {
         var pass = judge.decideItem("i-1", List.of(INTENT),
                 Map.of("intent_match", TypedEvaluationResult.numeric("intent_match", 1.0, null)));
@@ -94,10 +94,15 @@ class QualityJudgeTest {
                 Map.of("intent_match", TypedEvaluationResult.numeric("intent_match", 0.0, null)));
         var unknown = judge.decideItem("i-3", List.of(INTENT), Map.of());
 
+        // 与 Python aggregate_quality_conclusion 一致：有明确违反就是 fail，
+        // 不能被另一条用例的"缺证据"退回未知。
         assertThat(judge.decideLaunch(List.of(pass, fail)).conclusion()).isEqualTo(QualityJudge.FAIL);
-        assertThat(judge.decideLaunch(List.of(pass, fail, unknown)).conclusion()).isEqualTo(QualityJudge.UNKNOWN);
+        assertThat(judge.decideLaunch(List.of(pass, fail, unknown)).conclusion()).isEqualTo(QualityJudge.FAIL);
+        // 没有违反、但有空白 → unknown（不能算"全部通过"）。
+        assertThat(judge.decideLaunch(List.of(pass, unknown)).conclusion()).isEqualTo(QualityJudge.UNKNOWN);
         assertThat(judge.decideLaunch(List.of()).conclusion()).isEqualTo(QualityJudge.UNKNOWN);
         assertThat(judge.decideLaunch(List.of(pass)).decided()).isTrue();
         assertThat(judge.decideLaunch(List.of(unknown)).decided()).isFalse();
+        assertThat(judge.decideLaunch(List.of(pass, fail)).decided()).isTrue();
     }
 }

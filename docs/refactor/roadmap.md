@@ -1,6 +1,6 @@
 # Argus 重构路线图：Python 侧缩为 Langfuse 桥接，Java 侧承接控制面
 
-> 状态：P0–P4b1 已落地并完成真机验证；快照/基准/门禁待续（2026-11-23）
+> 状态：P0–P4b1 已落地，真机验证与跨实现对拍通过；快照/基准/门禁待续（2026-11-23）
 > 依据：`docs/product-boundaries.md`、`AGENTS.md` §2、`docs/usage-guide.md`
 
 ---
@@ -348,6 +348,40 @@ version 2026-11-23T08:08:46.332568+00:00   digest 5cc28ea61425b056…   ← 内�
 
 - 与 Python Runner 在同一数据集上的**结论对拍**（需要 Python 侧连同一 Langfuse project）。
 - Managed 评分采纳（读 Langfuse Score）在 Java 侧尚未实现，当前只有 builtin 评分。
+
+---
+
+### 跨实现结论对拍（2026-11-23）
+
+不只比"最终 pass/fail"，而是逐层比，因为两组实现可能用不同规则得出同一结论，
+数据一变就分叉：
+
+```text
+① 条目指标值   Python 真实评测函数  vs  Java 落库值（value + data_type）
+② 条目结论     evaluate_quality_policy  vs  Java decideItem
+③ 整体结论     aggregate_quality_conclusion  vs  Java decideLaunch
+```
+
+**对拍当场抓到一个语义分歧（已修）**
+
+| 粒度 | Python | Java（修复前） |
+|---|---|---|
+| 条目内 | 缺证据优先 → unknown | 同 ✅ |
+| 整体 | **fail 优先**（任一 fail → fail） | unknown 优先 ❌ |
+
+后果：一条用例明确不达标、另一条执行失败时，Python 判 `fail`，Java 判 `unknown`。
+Java 更保守，但语义错了 —— 而且两边给出不同结论，跨实现比较直接失效。
+已按 `aggregate_quality_conclusion` 对齐，并加了混合场景（1 条执行失败 + 3 条不达标）做回归。
+
+**对拍结果**
+
+| 场景 | 比较项 | 差异 |
+|---|---|---|
+| 正例（4 条全过） | 21 | 0 |
+| 反例（4 条全错） | 16 | 0 |
+| 混合（1 失败 + 3 不达标） | 16 | 0 |
+
+同时在 `GET /{id}/execution` 暴露了条目级结论，既能对拍，也让使用者直接看到"是哪条用例不合格"。
 
 ---
 

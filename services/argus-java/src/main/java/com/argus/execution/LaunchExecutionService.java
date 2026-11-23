@@ -1,6 +1,9 @@
 package com.argus.execution;
 
 import com.argus.common.ApiException;
+import com.argus.evaluation.QualityJudge;
+import com.argus.evaluation.QualityRule;
+import com.argus.evaluation.TypedEvaluationResult;
 import com.argus.launch.LaunchRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,16 +26,19 @@ public class LaunchExecutionService {
     private final LaunchRepository launches;
     private final ExecutionRepository executions;
     private final EvaluationRepository evaluations;
+    private final QualityJudge judge;
     private final ObjectMapper mapper;
 
     public LaunchExecutionService(
             LaunchRepository launches,
             ExecutionRepository executions,
             EvaluationRepository evaluations,
+            QualityJudge judge,
             ObjectMapper mapper) {
         this.launches = launches;
         this.executions = executions;
         this.evaluations = evaluations;
+        this.judge = judge;
         this.mapper = mapper;
     }
 
@@ -96,9 +102,11 @@ public class LaunchExecutionService {
 
     /** 执行现状：逐条状态、尝试次数、trace 与错误码。 */
     public Map<String, Object> status(String launchId) {
-        String launchStatus = executions.statusOf(launchId).orElseThrow(
+        LaunchRepository.LaunchRow launch = launches.findById(launchId).orElseThrow(
                 () -> ApiException.notFound("LAUNCH_NOT_FOUND", "Launch 不存在: " + launchId));
+        String launchStatus = executions.statusOf(launchId).orElse(launch.status());
         Map<String, List<EvaluationRepository.ResultRow>> scoresByItem = evaluations.byItem(launchId);
+        List<QualityRule> rules = rulesOf(launch);
         List<Map<String, Object>> items = new ArrayList<>();
         for (ExecutionRepository.ItemRow row : executions.itemsOf(launchId)) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -111,7 +119,10 @@ public class LaunchExecutionService {
             item.put("trace_id", row.traceId());
             item.put("worker_id", row.workerId());
             item.put("output", row.outputJson() == null ? null : readJson(row.outputJson()));
-            item.put("evaluations", scoresByItem.getOrDefault(row.datasetItemId(), List.of()).stream()
+            List<EvaluationRepository.ResultRow> itemScores =
+                    scoresByItem.getOrDefault(row.datasetItemId(), List.of());
+            item.put("quality_conclusion", itemConclusion(row.datasetItemId(), itemScores, rules));
+            item.put("evaluations", itemScores.stream()
                     .map(score -> {
                         Map<String, Object> entry = new LinkedHashMap<>();
                         entry.put("evaluator_id", score.evaluatorId());
@@ -135,9 +146,7 @@ public class LaunchExecutionService {
         result.put("cancelled", executions.countByStatus(launchId, "cancelled"));
         result.put("pending", executions.countByStatus(launchId, "pending"));
         result.put("evaluation_count", evaluations.countByLaunch(launchId));
-        result.put("quality_conclusion", launches.findById(launchId)
-                .map(LaunchRepository.LaunchRow::qualityConclusion)
-                .orElse("unknown"));
+        result.put("quality_conclusion", launch.qualityConclusion());
         result.put("quality_decision", launches.qualityDecisionOf(launchId)
                 .map(this::readJson)
                 .orElse(null));
@@ -145,6 +154,55 @@ public class LaunchExecutionService {
     }
 
     @SuppressWarnings("unchecked")
+    /**
+     * 条目级结论：由「已落库的评分 + 冻结策略」确定性重算，不额外落库。
+     *
+     * <p>可以重算是因为策略冻结在 Manifest 里、评分不可变；重算还能保证
+     * "结论"永远与"证据"同源，不会出现历史结论与被改过的明细不一致。
+     */
+    private String itemConclusion(
+            String datasetItemId, List<EvaluationRepository.ResultRow> scores, List<QualityRule> rules) {
+        if (rules.isEmpty()) {
+            return QualityJudge.UNKNOWN;
+        }
+        Map<String, TypedEvaluationResult> typed = new LinkedHashMap<>();
+        for (EvaluationRepository.ResultRow score : scores) {
+            String id = score.evaluatorId();
+            String type = score.valueType() == null ? "" : score.valueType().toUpperCase(java.util.Locale.ROOT);
+            typed.put(id, switch (type) {
+                case TypedEvaluationResult.NUMERIC -> TypedEvaluationResult.numeric(
+                        id, score.numericValue() == null ? Double.NaN : score.numericValue(), score.comment());
+                case TypedEvaluationResult.BOOLEAN -> TypedEvaluationResult.bool(
+                        id, Boolean.TRUE.equals(score.booleanValue()), score.comment());
+                case TypedEvaluationResult.CATEGORICAL -> TypedEvaluationResult.categorical(
+                        id, score.textValue(), score.comment());
+                default -> TypedEvaluationResult.text(id, score.textValue(), score.comment());
+            });
+        }
+        return judge.decideItem(datasetItemId, rules, typed).conclusion();
+    }
+
+    private List<QualityRule> rulesOf(LaunchRepository.LaunchRow launch) {
+        Map<String, Object> manifest = readManifest(launch.manifestJson());
+        Object policy = manifest.get("quality_policy");
+        if (!(policy instanceof Map<?, ?> map)) {
+            return List.of();
+        }
+        Object rules = map.get("rules");
+        if (!(rules instanceof List<?> list)) {
+            return List.of();
+        }
+        List<QualityRule> parsed = new ArrayList<>();
+        for (Object row : list) {
+            if (row instanceof Map<?, ?> entry) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> typedEntry = (Map<String, Object>) entry;
+                parsed.add(QualityRule.fromMap(typedEntry));
+            }
+        }
+        return parsed;
+    }
+
     private List<Map<String, Object>> datasetItems(Map<String, Object> manifest) {
         Object items = ((Map<String, Object>) manifest.get("dataset")).get("items");
         return items instanceof List ? (List<Map<String, Object>>) items : List.of();

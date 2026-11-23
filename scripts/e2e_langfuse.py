@@ -88,10 +88,12 @@ def start(processes: list[subprocess.Popen], name: str, args: list[str], env: di
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-run", action="store_true", help="只验证冻结，不执行")
-    parser.add_argument("--agent-mode", choices=("healthy", "broken"), default="healthy",
+    parser.add_argument("--agent-mode", choices=("healthy", "broken", "mixed"), default="healthy",
                         help="被测 Agent 行为：healthy 正常答；broken 故意答错（验证 fail 路径）")
     parser.add_argument("--expect", choices=("pass", "fail"), default="pass",
                         help="期望的质量结论；与 --agent-mode 配合做正反例")
+    parser.add_argument("--dump", default=None,
+                        help="把 Manifest 与执行明细写到该路径，供跨实现对拍使用")
     parser.add_argument("--environment", default=None, help="覆盖环境名，默认取 .env.langfuse")
     args = parser.parse_args()
 
@@ -235,9 +237,27 @@ def main() -> int:
         if decision.get("violations"):
             print(f"  违反项: {decision['violations']}")
 
+        if args.dump:
+            Path(args.dump).write_text(
+                json.dumps(
+                    {
+                        "manifest": manifest,
+                        "launch_id": launch["id"],
+                        "quality_conclusion": result["quality_conclusion"],
+                        "quality_decision": result.get("quality_decision"),
+                        "items": result["items"],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            print(f"  已写出对拍快照 {args.dump}")
+
         # 反例同样要求"执行成功"：质量 fail 是**正确结论**，不是链路故障。
         expected = args.expect
-        ok = result["status"] == "COMPLETED" and result["quality_conclusion"] == expected
+        # 执行状态与质量结论解耦：有用例执行失败（PARTIAL_FAILED）时，
+        # 只要还有足够证据，质量结论依然可以是明确的 fail。
+        ok = result["status"] in ("COMPLETED", "PARTIAL_FAILED") and result["quality_conclusion"] == expected
         print(f"\n期望结论 {expected}，实际 {result['quality_conclusion']} → {'符合预期' if ok else '不符合预期'}")
         return 0 if ok else 2
     finally:

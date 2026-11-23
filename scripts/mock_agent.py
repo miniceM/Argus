@@ -12,10 +12,14 @@
 用法：
     python3 scripts/mock_agent.py                    # 默认 127.0.0.1:18080，行为正确
     python3 scripts/mock_agent.py --mode broken      # 故意答错，用于验证 fail 路径
+    python3 scripts/mock_agent.py --mode mixed       # 余额那条返回非 JSON，其余答错
     python3 scripts/mock_agent.py --port 9000
 
 `--mode broken` 的意义：全绿只能证明"链路通"，不能证明"评分真的在判"。
 它固定返回错误意图、错误工具、越权披露与错误升级，用来确认 fail 与 violations 可被观察到。
+
+`--mode mixed` 用于验证"违反优先于缺证据"：余额那条返回非 JSON（Argus 记 INVALID_RESPONSE
+→ 该条 unknown），其余答错（→ fail）。整体必须是 fail，不能被一条空白退回 unknown。
 """
 
 from __future__ import annotations
@@ -85,7 +89,17 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             body = {}
 
-        if MODE == "broken":
+        if MODE == "mixed" and "余额" in extract_message(body):
+            # 非 JSON 对象：Argus 会判 INVALID_RESPONSE，该条执行失败 → 质量 unknown。
+            data = b"not-a-json-object"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if MODE in ("broken", "mixed"):
             payload = {
                 "intent": BROKEN["intent"],
                 "tool_calls": [],
@@ -127,7 +141,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=18080)
-    parser.add_argument("--mode", choices=("healthy", "broken"), default="healthy")
+    parser.add_argument("--mode", choices=("healthy", "broken", "mixed"), default="healthy")
     args = parser.parse_args()
     global MODE
     MODE = args.mode

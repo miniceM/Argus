@@ -216,8 +216,13 @@ make web-test       # services/argus-web：vitest（另跑 web-build 做类型�
 - **数据集的标识是 `snapshot_digest`，不是 `dataset_version`**：Langfuse 的 version 是读取时刻，
   同一份内容每次读取都不同（Python 与 Java 一致）。跨 Launch 比较数据集只允许比 digest，
   比 version 会把"没变"误报成"变了"。
-- 质量判定 MUST fail-closed：必要规则缺证据 → `unknown`，且**缺证据优先于已知违反**；
-  禁止用 0 分、默认 pass 或平均分掩盖缺失证据。结论与判定明细 MUST 一并留存（可审计）。
+- 质量判定 MUST fail-closed：必要规则缺证据 → `unknown`；禁止用 0 分、默认 pass 或平均分掩盖缺失证据。
+  结论与判定明细 MUST 一并留存（可审计）。
+- **两个粒度的优先级相反，不是笔误，禁止"顺手统一"**：
+  - 条目内：缺证据优先于已知违反（这条用例我判不了）；
+  - 整体：已知违反优先于缺证据（已经确定有批次不达标，不能被另一批的空白退回未知）。
+  整体真值表以 `state_machine.aggregate_quality_conclusion` 为准：任一 fail → fail，全部 pass → pass，其余 unknown。
+  改任一处 MUST 同步 `scripts/parity_python_java.py` 对拍。
 - 评测执行器的语义 MUST 以 `services/argus-java/src/test/resources/evaluator-vectors.json` 为准：
   改执行器逻辑后 MUST 运行 `python3 scripts/export_evaluator_vectors.py --write` 重新生成向量，
   并由 `EvaluatorVectorsTest` 全绿；禁止手写期望值绕过对拍。

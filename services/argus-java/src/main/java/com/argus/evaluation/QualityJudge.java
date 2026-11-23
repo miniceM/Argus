@@ -122,23 +122,37 @@ public class QualityJudge {
         return new ItemDecision(datasetItemId, conclusion, outcomes);
     }
 
-    /** 汇总：任一用例缺证据 → UNKNOWN；否则任一用例违反 → FAIL；全部满足 → PASS。 */
+    /**
+     * 汇总：**任一用例 FAIL → FAIL**；全部 PASS → PASS；其余 → UNKNOWN。
+     *
+     * <p>注意这里与单条目判定的优先级**相反**，不是笔误：
+     * <ul>
+     *   <li>条目内：缺证据优先于违反（"这条我不知道该不该判"）；</li>
+     *   <li>整体：违反优先于缺证据（"已经确定有批次不达标，不该被另一批的空白退回未知"）。</li>
+     * </ul>
+     * 该真值表与 Python `state_machine.aggregate_quality_conclusion` 一致；
+     * 两边不一致会导致同一批结果得出不同结论，进而让跨实现比较失效。
+     */
     public LaunchDecision decideLaunch(List<ItemDecision> items) {
         List<String> unknownReasons = new ArrayList<>();
         List<String> violations = new ArrayList<>();
-        boolean anyUnknown = false;
-        boolean anyViolation = false;
+        int failures = 0;
+        int passes = 0;
 
         for (ItemDecision item : items) {
+            // 明细照旧逐规则收集：结论按条目聚合，但"为什么"必须能追到规则。
             for (RuleOutcome rule : item.rules()) {
                 if (UNKNOWN.equals(rule.conclusion()) && rule.required()) {
-                    anyUnknown = true;
                     unknownReasons.add(item.datasetItemId() + ":" + rule.evaluatorId() + " " + rule.explanation());
                 }
                 if (FAIL.equals(rule.conclusion()) && rule.required()) {
-                    anyViolation = true;
                     violations.add(item.datasetItemId() + ":" + rule.evaluatorId() + " " + rule.explanation());
                 }
+            }
+            if (FAIL.equals(item.conclusion())) {
+                failures++;
+            } else if (PASS.equals(item.conclusion())) {
+                passes++;
             }
         }
 
@@ -146,12 +160,12 @@ public class QualityJudge {
         if (items.isEmpty()) {
             conclusion = UNKNOWN;
             unknownReasons.add("没有可判定的用例结果");
-        } else if (anyUnknown) {
-            conclusion = UNKNOWN;
-        } else if (anyViolation) {
+        } else if (failures > 0) {
             conclusion = FAIL;
-        } else {
+        } else if (passes == items.size()) {
             conclusion = PASS;
+        } else {
+            conclusion = UNKNOWN;
         }
         return new LaunchDecision(conclusion, !UNKNOWN.equals(conclusion), items, unknownReasons, violations);
     }

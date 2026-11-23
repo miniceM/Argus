@@ -174,12 +174,26 @@ curl -X POST localhost:8090/api/v1/evaluators/resolution_bucket/preview \
 |---|---|
 | 正例（被测 Agent 正常作答） | `COMPLETED` / 16 条评分 / `pass` |
 | 反例（Agent 故意答错） | `COMPLETED` / `fail` / 13 条违反项可追溯 |
+| 混合（1 条执行失败 + 3 条不达标） | `PARTIAL_FAILED` / `fail` / 违反优先于缺证据 |
 
 ```bash
 make langfuse-dataset   # 建数据集（只需一次）
 make e2e-langfuse       # 正例
 make e2e-langfuse-fail  # 反例
+make parity-langfuse    # 跨实现对拍（Java 结果 vs Python 真实判定模块）
 ```
+
+### 结论的两个粒度（容易被"顺手统一"改错）
+
+| 粒度 | 优先级 |
+|---|---|
+| 条目内 | 缺证据优先于违反 → `unknown` |
+| 整体 | **违反优先于缺证据** → `fail` |
+
+整体真值表与 Python `aggregate_quality_conclusion` 一致：任一条目 fail → fail，
+全部 pass → pass，其余 unknown。这两条相反是刻意的，改动必须跑 `make parity-langfuse`。
+
+`GET /{id}/execution` 的每条用例都带 `quality_conclusion`，可直接看出是哪条不合格。
 
 **注意**：`dataset_version` 是读取时刻，同一份内容每次读都不同；数据集是否是"同一份"
 只能看 `snapshot_digest`（详见 `AGENTS.md`）。

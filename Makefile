@@ -104,3 +104,10 @@ e2e-langfuse:
 
 e2e-langfuse-fail:
 	python3 scripts/e2e_langfuse.py --agent-mode broken --expect fail
+
+# 跨实现结论对拍：Java 的冻结/执行结果 vs Python 真实判定模块（逐层比较）
+parity-langfuse:
+	python3 scripts/e2e_langfuse.py --dump /tmp/argus-parity-pass.json
+	services/langfuse-bridge/.venv/bin/python scripts/parity_python_java.py /tmp/argus-parity-pass.json
+	python3 scripts/e2e_langfuse.py --agent-mode mixed --expect fail --dump /tmp/argus-parity-mixed.json
+	services/langfuse-bridge/.venv/bin/python scripts/parity_python_java.py /tmp/argus-parity-mixed.json

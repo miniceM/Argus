@@ -1,6 +1,6 @@
 # Argus 重构路线图：Python 侧缩为 Langfuse 桥接，Java 侧承接控制面
 
-> 状态：P0–P4b1 已落地，真机验证与跨实现对拍通过；快照/基准/门禁待续（2026-11-23）
+> 状态：P0–P4b1 已落地；真机验证、判定与执行层对拍通过；快照/基准/门禁待续（2026-11-23）
 > 依据：`docs/product-boundaries.md`、`AGENTS.md` §2、`docs/usage-guide.md`
 
 ---
@@ -382,6 +382,43 @@ Java 更保守，但语义错了 —— 而且两边给出不同结论，跨实�
 | 混合（1 失败 + 3 不达标） | 16 | 0 |
 
 同时在 `GET /{id}/execution` 暴露了条目级结论，既能对拍，也让使用者直接看到"是哪条用例不合格"。
+
+---
+
+### 执行层对拍（2026-11-23）
+
+上面那轮只覆盖"给定 output 之后"的判定；这一轮补**请求是怎么发出去的**。
+
+两边都打同一个「录制型 Agent」，先 Java 后 Python，再逐请求比较：
+
+| 比较项 | 说明 |
+|---|---|
+| method / path | |
+| 请求体 | 完整 JSON 相等（含中文、`null`、空串、嵌套对象） |
+| Content-Type | 归一后比较，忽略 charset 参数 |
+| `traceparent` | 只校验格式 `00-<32hex>-<16hex>-01`，不比具体值（随机） |
+| Authorization | 有认证时比较（本轮用例为无认证） |
+
+**刻意不比的**：`User-Agent`、`Accept-Encoding` 这类底层客户端默认头——由 httpx 与 JDK 各自决定，
+不一致不代表语义差异。比较范围写窄，结论才站得住。
+
+**结果**
+
+| 场景 | 期望 | 结果 |
+|---|---|---|
+| 正常 200 | 3 条请求逐字段一致 | ✅ 一致 |
+| 持续 500 | 每条约 3 次尝试（`max_retries+1`） | ✅ 9 次 = 9 次 |
+| 返回 202 | 必须拒绝且**不重试** | ✅ 各 3 次（每条一次） |
+
+**仍未覆盖**
+
+- 认证头（bearer / basic / api_key）：Python 侧需要凭据库，本轮未搭。
+- 超时与 `Retry-After`：需要可控的慢响应端点。
+- `rate_limit_per_minute`：Python 有滑窗限流，Java 尚未实现（已在 todo）。
+- 幂等头（`Idempotency-Key`）：Python 有保留头清单，Java 未实现。
+
+因此 `contract_status` 仍保持 `FROZEN_SEMANTICS_PENDING_EXECUTOR` —— 执行器存在，
+但"整代测量语义等价"还有上述缺口，不能凭部分对拍就宣称可发布。
 
 ---
 

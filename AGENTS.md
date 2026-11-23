@@ -226,6 +226,9 @@ make web-test       # services/argus-web：vitest（另跑 web-build 做类型�
 - 评测执行器的语义 MUST 以 `services/argus-java/src/test/resources/evaluator-vectors.json` 为准：
   改执行器逻辑后 MUST 运行 `python3 scripts/export_evaluator_vectors.py --write` 重新生成向量，
   并由 `EvaluatorVectorsTest` 全绿；禁止手写期望值绕过对拍。
+- 改动 `AgentInvoker` 的请求构造（映射/头/重试/响应分类）后 MUST 跑 `make parity-execution`：
+  它会用同一份 `scripts/parity-execution-cases.json` 让 Java 与 Python 各发一遍真实请求并逐项比较。
+  共享用例是唯一输入源，禁止两边各写一份。
 - 执行队列用**数据库租约**（条件更新抢占 + `lease_token` 写回校验），不引入 Redis 等第二套调度；
   改动队列语义时 MUST 同步 `ExecutionQueueTest`（抢占互斥、过期接管、迟到写入被拒）。
 - 租约时长 MUST 大于单次调用可能耗时（`timeout_seconds × (max_retries+1)` + 余量），

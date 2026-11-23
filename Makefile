@@ -111,3 +111,7 @@ parity-langfuse:
 	services/langfuse-bridge/.venv/bin/python scripts/parity_python_java.py /tmp/argus-parity-pass.json
 	python3 scripts/e2e_langfuse.py --agent-mode mixed --expect fail --dump /tmp/argus-parity-mixed.json
 	services/langfuse-bridge/.venv/bin/python scripts/parity_python_java.py /tmp/argus-parity-mixed.json
+
+# 执行层对拍：两边的真实出站请求（映射 / traceparent / 重试 / 202 拒绝）
+parity-execution:
+	services/langfuse-bridge/.venv/bin/python scripts/parity_execution.py

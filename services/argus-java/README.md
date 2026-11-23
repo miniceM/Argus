@@ -183,6 +183,26 @@ make e2e-langfuse-fail  # 反例
 make parity-langfuse    # 跨实现对拍（Java 结果 vs Python 真实判定模块）
 ```
 
+### 执行层对拍（2026-11-23）
+
+判定对拍只覆盖"给定 output 之后"；这一层验证**请求本身**是否与 Python 一致：
+
+```bash
+make parity-execution
+```
+
+起一个录制型 Agent，先让 Java 探针（`ExecutionParityProbeTest`）真跑一遍，
+再让 Python 真实 executor 跑同一份 `scripts/parity-execution-cases.json`，逐请求比较
+method / path / 请求体 / Content-Type / traceparent，以及失败重试次数。
+
+| 场景 | 结果 |
+|---|---|
+| 正常 200 | 3 条请求逐字段一致 |
+| 持续 500 | 各 9 次尝试（3 条 × 3 次） |
+| 返回 202 | 各 3 次（拒绝且不重试） |
+
+只比 Argus 主动设置的头，不比 `User-Agent` 这类底层默认头——那些差异不是语义差异。
+
 ### 结论的两个粒度（容易被"顺手统一"改错）
 
 | 粒度 | 优先级 |

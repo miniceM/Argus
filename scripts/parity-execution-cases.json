@@ -1,0 +1,38 @@
+{
+  "_comment": "执行层对拍的共享输入：Java 与 Python 都必须读这一份，避免两边各写一份而漂移。",
+  "request_mapping": {
+    "sessionId": "input.session_id",
+    "query": "input.user_message",
+    "resume": "input.resume_flag"
+  },
+  "max_retries": 2,
+  "timeout_seconds": 10,
+  "cases": [
+    {
+      "name": "simple",
+      "input": {
+        "session_id": "sess-1",
+        "user_message": "帮我查一下余额",
+        "resume_flag": false
+      }
+    },
+    {
+      "name": "nested-and-unicode",
+      "input": {
+        "session_id": "sess-2",
+        "user_message": "给「张三」转 500 元，备注：测试",
+        "resume_flag": true,
+        "meta": { "channel": "app", "retry": 0 }
+      }
+    },
+    {
+      "name": "numeric-and-null",
+      "input": {
+        "session_id": "sess-3",
+        "user_message": "",
+        "resume_flag": null,
+        "amount": 1.5
+      }
+    }
+  ]
+}

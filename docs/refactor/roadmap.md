@@ -1,6 +1,6 @@
 # Argus 重构路线图：Python 侧缩为 Langfuse 桥接，Java 侧承接控制面
 
-> 状态：P0、P1、P2-a、P2-b 已落地；执行器迁移属 P3（2026-11-23）
+> 状态：P0–P2b、P3-a 已落地；P3-b（队列/恢复）与执行器、评分待续（2026-11-23）
 > 依据：`docs/product-boundaries.md`、`AGENTS.md` §2、`docs/usage-guide.md`
 
 ---
@@ -159,20 +159,44 @@ Langfuse
 
 ---
 
-### P3 · B 接管执行编排
+### P3-a · 执行编排（单进程）—— ✅ 已交付（2026-11-23）
 
-**范围**
+**范围（已实现）**
 
-- Redis Streams 消费组、lease/generation、Attempt 记录、取消/恢复/失败重跑。
-- 逐条调用业务 Agent（`traceparent` 注入、Request Mapping、超时/重试/限流）。
+- `POST /experiment-launches/{id}/execute`：FROZEN → RUNNING（条件更新，只有一次成功），
+  按 Manifest 的 `execution_policy.max_concurrency` 并发调用被测 Agent。
+- 逐条：`request_mapping` 组装请求、`traceparent` 传播（`00-<32hex>-<16hex>-01`）、
+  超时、`max_retries` 重试、响应结构校验（3xx/202/204 与空 `answer_path` 一律拒绝）。
+- `execution_items` / `execution_attempts`：**一个用例一条记录，重试只增 Attempt**。
+- `POST /cancel`：未开始直接 CANCELLED；执行中转 CANCELLING 且 generation+1，
+  旧代际的结果在写入前被丢弃（迟到结果隔离）。
+- `GET /execution`：逐条状态、尝试次数、trace_id、输出与错误码。
+- Vue：详情页「执行 / 取消 + 轮询 + 逐条结果表」。
 
-**难点（要提前验证）**
+**验收证据**
 
-- Python 用 asyncio 并发；Java 用虚拟线程，需保证**同一 AgentVersion 的并发上限与限流语义不变**。
-- 取消与迟到结果的隔离依赖三元 CAS，Java 侧必须用条件更新实现，不能只靠内存标志。
-- 检查点（execution_checkpoints）是 P4"只重评不重调"的前提，必须在本阶段写入。
+- `mvn test` 68 passed，其中 `AgentInvokerTest` 用真实端口覆盖：映射、traceparent、
+  202 不重试、5xx 重试三次、4xx 不重试、超时两次尝试、answer_path 缺失。
+- `LaunchExecutionTest` 端到端：两条用例全部成功、Attempt 留痕、traceparent 送达、
+  重复执行 409、FROZEN 取消后不可执行。
 
-**验收**：故障注入（杀 Worker、断 Redis、超时）后不丢任务、不串尝试；`Agent 调用次数 = 1` 在"仅重试评测"路径上仍可验证。
+**尚未完成（P3-b / P4 前置）**
+
+- **队列与多实例**：当前执行线程在进程内，进程重启后 RUNNING 的 Launch 不会自动接管；
+  需要 Redis Streams + lease（与 Python 的 generation/lease 语义对齐）。
+- **限流**：`rate_limit_per_minute` 已冻结但未实施（当前只限制并发）。
+- **恢复/重跑失败项**：无 `RESUME` / `RETRY_FAILED` 端点。
+- **检查点**：输出已存 `execution_items.output_json`，但尚未抽象成 `execution_checkpoints`，
+  P4"只重评不重调"需要它。
+
+**已明确的语义边界**
+
+- 重试不增样本：`execution_items` 唯一键 `(launch_id, dataset_item_id)`。
+- 取消不谎报：记录状态为 `cancelled`，不写"成功"也不写"失败"。
+- 超时 ≠ 未执行：错误码 `TIMEOUT` 明确表示"可能已在远端产生副作用"，是否重放需业务幂等声明。
+
+**验收（正式）**：故障注入（杀进程、断 Redis、超时）后不丢任务、不串尝试；
+`Agent 调用次数 = 1` 在"仅重试评测"路径上仍可验证。
 
 ---
 

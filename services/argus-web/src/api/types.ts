@@ -157,3 +157,23 @@ export interface LaunchList {
   count: number;
   launches: LaunchView[];
 }
+
+export interface ExecutionItem {
+  dataset_item_id: string;
+  status: string;
+  attempts: number;
+  error_code: string | null;
+  error_message: string | null;
+  duration_ms: number | null;
+  trace_id: string | null;
+  output: unknown;
+}
+
+export interface ExecutionStatus {
+  launch_id: string;
+  status: string;
+  items: ExecutionItem[];
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+}

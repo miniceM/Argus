@@ -11,6 +11,7 @@ import type {
   CredentialView,
   DatasetSnapshot,
   EvaluatorCatalog,
+  ExecutionStatus,
   JavaHealth,
   LaunchList,
   LaunchView,
@@ -104,6 +105,12 @@ export const api = {
   launch: (id: string) => request<LaunchView>("/api/v1/experiment-launches/" + encode(id)),
   createLaunch: (body: Record<string, unknown>) =>
     json<LaunchView>("/api/v1/experiment-launches", "POST", body),
+  executeLaunch: (id: string) =>
+    json<Record<string, unknown>>("/api/v1/experiment-launches/" + encode(id) + "/execute", "POST", {}),
+  cancelLaunch: (id: string) =>
+    json<Record<string, unknown>>("/api/v1/experiment-launches/" + encode(id) + "/cancel", "POST", {}),
+  execution: (id: string) =>
+    request<ExecutionStatus>("/api/v1/experiment-launches/" + encode(id) + "/execution"),
 };
 
 export function describeError(error: unknown): string {

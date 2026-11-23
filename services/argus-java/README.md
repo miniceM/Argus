@@ -5,9 +5,9 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 
 阶段规划见 [`docs/refactor/roadmap.md`](../../docs/refactor/roadmap.md)。
 
-## 当前阶段（P2-b）
+## 当前阶段（P3-a）
 
-桥接连通性 + 只读面 + Registry / 凭据库 + **Launch 冻结**。执行为 P3。
+桥接 + Registry / 凭据 + Launch 冻结 + **单进程执行编排**。队列与恢复属 P3-b。
 
 ### 业务端点（B 自己拥有）
 
@@ -26,6 +26,9 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 | `GET /api/v1/experiment-launches` | 列表（不含 Manifest） |
 | `GET /api/v1/experiment-launches/{id}` | 详情（含完整 Manifest） |
 | `GET /api/v1/evaluators` | 内置评测指标目录（9 个，含 `definition_digest`） |
+| `POST /api/v1/experiment-launches/{id}/execute` | 触发执行（FROZEN → RUNNING，异步） |
+| `POST /api/v1/experiment-launches/{id}/cancel` | 取消（FROZEN 直接 CANCELLED；RUNNING 转 CANCELLING） |
+| `GET /api/v1/experiment-launches/{id}/execution` | 逐条执行状态、尝试次数、trace 与错误码 |
 
 ### 桥接端点（只读转发，Langfuse 交互全部在 A）
 
@@ -82,6 +85,22 @@ manifest = {
 **三维摘要互相独立**：改阈值只动 `quality_policy`，`measurement` 不变——
 所以"收紧了判定"不会被误报成"Agent 回归"。
 
+### 执行语义
+
+| 规则 | 实现 |
+|---|---|
+| 重试不增样本 | `execution_items` 唯一键 `(launch_id, dataset_item_id)`；重试只写 `execution_attempts` |
+| 取消隔离迟到结果 | 取消时 `generation + 1`；旧代际任务写回前校验代际，直接记 `cancelled` |
+| 只执行冻结内容 | 请求映射/超时/重试/并发全部读自 Manifest，不读"最新配置" |
+| traceparent | `00-<32hex>-<16hex>-01`，随每次调用传播（每次尝试同一条 trace） |
+| 同步响应 | 3xx / 202 / 204 / 非 JSON 对象 / `answer_path` 为空 → `INVALID_RESPONSE` |
+| 超时 | `TIMEOUT`，明确表示"可能已在远端执行"，是否重放取决于业务幂等声明 |
+
+**重试策略**：5xx / 429 / 超时 / 网络错误按 `max_retries` 重试；4xx（除 429）与响应结构问题
+不重试——重试不会自愈。
+
+**当前不做**：`rate_limit_per_minute`（只限并发）、队列持久化、进程重启接管、失败项重跑。
+
 ### 摘要代际（迁移期必须知道）
 
 | 摘要 | 与 Python 一致？ |
@@ -108,7 +127,7 @@ manifest = {
 ```bash
 export ARGUS_CREDENTIAL_KEY=$(python3 -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())")
 
-mvn -q test                   # 57 个用例（H2 内存库）
+mvn -q test                   # 68 个用例（H2 内存库）
 mvn -q spring-boot:run        # 默认 :8090，数据落 ./data/argus-java
 
 # 接生产库：
@@ -126,6 +145,13 @@ curl -X POST localhost:8090/api/v1/experiment-launches \
   -H 'Content-Type: application/json' \
   -d '{"agent_id":"jarvis","agent_version":"v1.0","dataset_name":"jarvis-smoke",
        "environment":"poc","idempotency_key":"release-42"}'
+```
+
+执行并轮询：
+
+```bash
+curl -X POST localhost:8090/api/v1/experiment-launches/<id>/execute
+curl localhost:8090/api/v1/experiment-launches/<id>/execution
 ```
 
 验证链路：

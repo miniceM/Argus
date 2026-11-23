@@ -211,6 +211,8 @@ make web-test       # services/argus-web：vitest（另跑 web-build 做类型�
   `definition_digest` / `policy_digest` / binding / Manifest 用 `ensure_ascii=False`。
 - **摘要代际不可跨越比较**：`measurement_digest` 含 runner 身份与实现制品，Python 代与 Java 代必然不同；
   切换实现后 MUST 重新批准基线，禁止沿用旧 PASS。
+- 执行语义 MUST 保持：一个 DatasetItem 只有一条逻辑执行（重试只增 Attempt）、取消用代际隔离迟到结果、
+  执行只读 Manifest 不读"最新配置"、`traceparent` 必须传播。
 - Java 侧数据库不使用 Flyway；`src/main/resources/schema.sql` MUST 可重复执行（`IF NOT EXISTS`）并同时兼容
   PostgreSQL 与 H2(`MODE=PostgreSQL`)。
 - 迁移阶段完成后，再把两个门禁并入 `make validate`（P5）。

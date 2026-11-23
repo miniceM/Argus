@@ -68,3 +68,41 @@ CREATE TABLE IF NOT EXISTS experiment_launches (
 );
 
 CREATE INDEX IF NOT EXISTS idx_launches_agent ON experiment_launches (agent_id, agent_version);
+
+-- 执行代际：取消时 +1，用于隔离"迟到结果"——旧代际的写入一律丢弃。
+ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS generation INT NOT NULL DEFAULT 0;
+
+-- 每个 DatasetItem 一条逻辑执行；重试只增 attempt，不增样本。
+CREATE TABLE IF NOT EXISTS execution_items (
+    id                VARCHAR(36)  PRIMARY KEY,
+    launch_id         VARCHAR(36)  NOT NULL,
+    dataset_item_id   VARCHAR(200) NOT NULL,
+    status            VARCHAR(32)  NOT NULL,
+    attempt_count     INT          NOT NULL DEFAULT 0,
+    error_code        VARCHAR(64),
+    error_message     VARCHAR(2000),
+    output_json       VARCHAR(5000000),
+    trace_id          VARCHAR(32),
+    duration_ms       INT,
+    started_at        TIMESTAMP(6) WITH TIME ZONE,
+    finished_at       TIMESTAMP(6) WITH TIME ZONE,
+    CONSTRAINT uq_execution_item UNIQUE (launch_id, dataset_item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_execution_items_launch ON execution_items (launch_id);
+
+-- 每次真实调用一行：技术重试与逻辑样本分离，审计时能逐次追溯。
+CREATE TABLE IF NOT EXISTS execution_attempts (
+    id                VARCHAR(36)  PRIMARY KEY,
+    item_id           VARCHAR(36)  NOT NULL,
+    attempt_no        INT          NOT NULL,
+    status            VARCHAR(32)  NOT NULL,
+    http_status       INT,
+    error_code        VARCHAR(64),
+    duration_ms       INT,
+    traceparent       VARCHAR(80),
+    started_at        TIMESTAMP(6) WITH TIME ZONE NOT NULL,
+    finished_at       TIMESTAMP(6) WITH TIME ZONE
+);
+
+CREATE INDEX IF NOT EXISTS idx_execution_attempts_item ON execution_attempts (item_id, attempt_no);

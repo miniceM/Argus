@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { api, describeError } from "../api/client";
-import type { AgentView, EvaluatorSummary, LaunchView } from "../api/types";
+import type { AgentView, EvaluatorSummary, ExecutionStatus, LaunchView } from "../api/types";
 
 const agents = ref<AgentView[]>([]);
 const versions = ref<string[]>([]);
 const evaluators = ref<EvaluatorSummary[]>([]);
 const launches = ref<LaunchView[]>([]);
 const detail = ref<LaunchView | null>(null);
+
+const execution = ref<ExecutionStatus | null>(null);
+let pollTimer: number | null = null;
 
 const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
@@ -91,12 +94,62 @@ async function create() {
 
 async function open(item: LaunchView) {
   error.value = null;
+  stopPolling();
+  execution.value = null;
   try {
     detail.value = await api.launch(item.id);
+    await refreshExecution(item.id);
   } catch (cause) {
     error.value = describeError(cause);
   }
 }
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+async function refreshExecution(id: string) {
+  execution.value = await api.execution(id);
+  if (["RUNNING", "CANCELLING"].includes(execution.value.status) && pollTimer === null) {
+    pollTimer = window.setInterval(() => {
+      void refreshExecution(id).catch(() => stopPolling());
+    }, 800);
+  }
+  if (!["RUNNING", "CANCELLING"].includes(execution.value.status)) {
+    stopPolling();
+  }
+}
+
+async function run() {
+  if (!detail.value) return;
+  error.value = null;
+  notice.value = null;
+  try {
+    await api.executeLaunch(detail.value.id);
+    notice.value = "已开始执行，正在轮询状态…";
+    await refreshExecution(detail.value.id);
+    launches.value = (await api.launches()).launches;
+  } catch (cause) {
+    error.value = describeError(cause);
+  }
+}
+
+async function cancel() {
+  if (!detail.value) return;
+  error.value = null;
+  try {
+    await api.cancelLaunch(detail.value.id);
+    await refreshExecution(detail.value.id);
+    launches.value = (await api.launches()).launches;
+  } catch (cause) {
+    error.value = describeError(cause);
+  }
+}
+
+onUnmounted(stopPolling);
 
 onMounted(bootstrap);
 </script>
@@ -202,7 +255,24 @@ onMounted(bootstrap);
   </div>
 
   <div v-if="detail" class="card">
-    <h2>冻结内容 · {{ detail.name }}</h2>
+    <div class="row" style="align-items: center; margin-bottom: 8px">
+      <h2 style="margin: 0; flex: 1">冻结内容 · {{ detail.name }}</h2>
+      <div style="flex: 0">
+        <button
+          v-if="execution === null || ['FROZEN', 'CANCELLED', 'FAILED', 'PARTIAL_FAILED'].includes(execution.status)"
+          @click="run"
+        >
+          执行
+        </button>
+        <button
+          v-if="execution && ['RUNNING', 'CANCELLING'].includes(execution.status)"
+          class="ghost"
+          @click="cancel"
+        >
+          取消
+        </button>
+      </div>
+    </div>
     <table>
       <tbody>
         <tr>
@@ -227,6 +297,40 @@ onMounted(bootstrap);
         </tr>
       </tbody>
     </table>
+    <div v-if="execution" style="margin-top: 16px">
+      <h2>
+        执行状态 · <span class="badge" :class="execution.status === 'COMPLETED' ? 'ok' : 'warn'">{{ execution.status }}</span>
+      </h2>
+      <p class="muted" style="margin-top: 0">
+        成功 {{ execution.succeeded }} / 失败 {{ execution.failed }} / 取消 {{ execution.cancelled }}
+        · 「失败」含超时；重试只增 Attempt，不增样本。
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>用例</th>
+            <th>状态</th>
+            <th>尝试</th>
+            <th>耗时</th>
+            <th>trace</th>
+            <th>错误</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in execution.items" :key="item.dataset_item_id">
+            <td class="mono">{{ item.dataset_item_id }}</td>
+            <td>
+              <span class="badge" :class="item.status === 'succeeded' ? 'ok' : 'warn'">{{ item.status }}</span>
+            </td>
+            <td>{{ item.attempts }}</td>
+            <td>{{ item.duration_ms ?? "—" }} ms</td>
+            <td class="mono">{{ item.trace_id ? item.trace_id.slice(0, 12) + "…" : "—" }}</td>
+            <td class="muted">{{ item.error_code ?? "—" }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
     <pre class="pre mono" style="margin-top: 12px">{{ JSON.stringify(detail.manifest, null, 2) }}</pre>
   </div>
 </template>

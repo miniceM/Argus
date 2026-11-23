@@ -4,6 +4,7 @@ __pycache__/
 .env
 .env.cloud
 .env.local
+.env.langfuse
 *.key
 *.pem
 .venv/

@@ -68,6 +68,22 @@ set -a && . ./.env && set +a
 
 只给部分头会返回 `400 INVALID_CREDENTIAL_HEADERS`，不会悄悄回退。
 
+## 连真机 Langfuse
+
+凭据只放本机文件，不进仓库、不进聊天：
+
+```bash
+cp .env.langfuse.example .env.langfuse   # 仓库根目录，已被 .gitignore 忽略
+# 填 LANGFUSE_BASE_URL / LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY
+make langfuse-smoke                       # 起本模块并做只读冒烟
+```
+
+冒烟只做三件事：校验凭据与目标 project、按名字读一次数据集快照（含 `snapshot_digest`）、
+按 environment 列一次托管 Score 候选。全部只读，不创建/修改任何远端资源；输出一律掩码。
+
+可选项：`LANGFUSE_DATASET`（数据集名）、`LANGFUSE_DATASET_VERSION`（ISO-8601 UTC）、
+`LANGFUSE_ENVIRONMENT`（查候选用，需与 Rule 的 environment 过滤一致）。
+
 ## 环境变量
 
 | 变量 | 必填 | 说明 |

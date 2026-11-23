@@ -90,3 +90,7 @@ web-test:
 
 web-build:
 	cd services/argus-web && npm run build
+
+# 真机 Langfuse 冒烟（读 .env.langfuse，只读、只输出掩码）
+langfuse-smoke:
+	python3 scripts/smoke_langfuse.py

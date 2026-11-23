@@ -22,12 +22,17 @@ public class LaunchExecutionService {
 
     private final LaunchRepository launches;
     private final ExecutionRepository executions;
+    private final EvaluationRepository evaluations;
     private final ObjectMapper mapper;
 
     public LaunchExecutionService(
-            LaunchRepository launches, ExecutionRepository executions, ObjectMapper mapper) {
+            LaunchRepository launches,
+            ExecutionRepository executions,
+            EvaluationRepository evaluations,
+            ObjectMapper mapper) {
         this.launches = launches;
         this.executions = executions;
+        this.evaluations = evaluations;
         this.mapper = mapper;
     }
 
@@ -93,6 +98,7 @@ public class LaunchExecutionService {
     public Map<String, Object> status(String launchId) {
         String launchStatus = executions.statusOf(launchId).orElseThrow(
                 () -> ApiException.notFound("LAUNCH_NOT_FOUND", "Launch 不存在: " + launchId));
+        Map<String, List<EvaluationRepository.ResultRow>> scoresByItem = evaluations.byItem(launchId);
         List<Map<String, Object>> items = new ArrayList<>();
         for (ExecutionRepository.ItemRow row : executions.itemsOf(launchId)) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -105,6 +111,18 @@ public class LaunchExecutionService {
             item.put("trace_id", row.traceId());
             item.put("worker_id", row.workerId());
             item.put("output", row.outputJson() == null ? null : readJson(row.outputJson()));
+            item.put("evaluations", scoresByItem.getOrDefault(row.datasetItemId(), List.of()).stream()
+                    .map(score -> {
+                        Map<String, Object> entry = new LinkedHashMap<>();
+                        entry.put("evaluator_id", score.evaluatorId());
+                        entry.put("value_type", score.valueType());
+                        entry.put("value", score.numericValue() != null
+                                ? score.numericValue()
+                                : score.booleanValue() != null ? score.booleanValue() : score.textValue());
+                        entry.put("comment", score.comment());
+                        return entry;
+                    })
+                    .toList());
             items.add(item);
         }
         Map<String, Object> result = new LinkedHashMap<>();
@@ -116,6 +134,13 @@ public class LaunchExecutionService {
                 + executions.countByStatus(launchId, "timed_out"));
         result.put("cancelled", executions.countByStatus(launchId, "cancelled"));
         result.put("pending", executions.countByStatus(launchId, "pending"));
+        result.put("evaluation_count", evaluations.countByLaunch(launchId));
+        result.put("quality_conclusion", launches.findById(launchId)
+                .map(LaunchRepository.LaunchRow::qualityConclusion)
+                .orElse("unknown"));
+        result.put("quality_decision", launches.qualityDecisionOf(launchId)
+                .map(this::readJson)
+                .orElse(null));
         return result;
     }
 

@@ -1,6 +1,6 @@
 # Argus 重构路线图：Python 侧缩为 Langfuse 桥接，Java 侧承接控制面
 
-> 状态：P0–P3b、P4-a 已落地；评分与证据链待续（2026-11-23）
+> 状态：P0–P4b1 已落地；快照/基准/门禁待续（2026-11-23）
 > 依据：`docs/product-boundaries.md`、`AGENTS.md` §2、`docs/usage-guide.md`
 
 ---
@@ -272,9 +272,42 @@ Langfuse
 
 ---
 
-### P4-b · 评分、快照与质量结论
+### P4-b-1 · 评分、结论与证据表 —— ✅ 已交付（2026-11-23）
 
-**范围**：类型化结果落库、Snapshot 修订、QualityPolicy 判定、Baseline、Comparison、ReleaseGate。
+**范围**
+
+- `evaluation_results` 表：按 `(launch, item, evaluator)` 唯一，值按类型分列
+  （`numeric_value` / `boolean_value` / `text_value`），布尔 false 与"没有值"可分。
+- 条目成功后立即评 **item 级** 指标；收口时评 **run 级** 指标（`run_pass_rate`，只读库里的结果，不重调 Agent）。
+- `QualityJudge`：逐条判定 + Launch 汇总，结论写入 `quality_conclusion`，
+  完整判定过程写入 `quality_decision_json`。
+- `GET /{id}/execution` 返回逐条评分、`evaluation_count`、`quality_conclusion` 与 `quality_decision`。
+- Vue：执行面板显示结论徽标、证据不足原因与逐条评分。
+
+**判定语义（与 Python `evaluate_quality_policy` 一致）**
+
+| 情况 | 结论 |
+|---|---|
+| 所有必要规则满足 | pass |
+| 必要规则被违反、且无缺证据 | fail |
+| **任一必要规则缺证据** | unknown（缺证据优先于已知违反） |
+| 可选规则违反 | 不改变结论，但记录在明细 |
+| 没有任何用例结果 | unknown（绝不默认 pass） |
+
+`decided = conclusion != unknown`：fail 是可以据以行动的结论，unknown 不是。
+
+**验收证据**
+
+- `QualityJudgeTest` 6 个：pass / fail / 缺证据优先 / 可选违反 / 类型相等 / 汇总。
+- `LaunchScoringTest` 3 个端到端：满足→pass（≥4 条评分）、意图不符→fail（可追溯违反项）、
+  非 JSON 响应→unknown（`evaluation_count=0`，不是 fail）。
+- `mvn test` 120 passed。
+
+**仍未做（P4-b-2）**
+
+- Snapshot 修订、Baseline、Comparison、ReleaseGate。
+- 绑定仍是 `FROZEN_SEMANTICS_PENDING_EXECUTOR`：执行器已存在，但"Java 代与 Python 代可比性"
+  仍需一次真机对拍后才能改状态。
 
 **前置**：A 新增 `POST /api/v1/otlp/projections`（受控、有界），用于把已冻结结果投影到 Langfuse；Java 侧不再直接拼 OTLP。
 

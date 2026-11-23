@@ -115,3 +115,25 @@ ALTER TABLE execution_items ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMP(
 ALTER TABLE execution_items ADD COLUMN IF NOT EXISTS worker_id VARCHAR(64);
 
 CREATE INDEX IF NOT EXISTS idx_execution_items_claim ON execution_items (status, lease_expires_at);
+
+-- 类型化评测结果：每个 (launch, item, evaluator) 一条，重评是新增 revision 而非覆盖（此处先保证唯一）。
+-- 值按类型分列存放：布尔 false 与"没有值"必须能区分，不能都变成 0。
+CREATE TABLE IF NOT EXISTS evaluation_results (
+    id             VARCHAR(36)  PRIMARY KEY,
+    launch_id      VARCHAR(36)  NOT NULL,
+    dataset_item_id VARCHAR(200) NOT NULL,
+    evaluator_id   VARCHAR(64)  NOT NULL,
+    value_type     VARCHAR(16)  NOT NULL,
+    numeric_value  DOUBLE PRECISION,
+    text_value     VARCHAR(100000),
+    boolean_value  BOOLEAN,
+    comment        VARCHAR(2000),
+    binding_id     VARCHAR(80),
+    created_at     TIMESTAMP(6) WITH TIME ZONE NOT NULL,
+    CONSTRAINT uq_evaluation_result UNIQUE (launch_id, dataset_item_id, evaluator_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_evaluation_results_launch ON evaluation_results (launch_id, dataset_item_id);
+
+-- 质量结论的完整判定过程（逐规则结论 + 原因），供审计；conclusion 仍单独存便于检索。
+ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS quality_decision_json VARCHAR(100000);

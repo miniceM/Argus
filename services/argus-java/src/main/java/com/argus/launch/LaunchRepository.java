@@ -82,6 +82,26 @@ public class LaunchRepository {
                 .findFirst();
     }
 
+    /** 写入质量结论与判定明细。结论只由判定器给出，不在别处"顺手改成 PASS"。 */
+    public int updateQuality(String launchId, String conclusion, String decisionJson) {
+        return jdbc.update(
+                "UPDATE experiment_launches SET quality_conclusion = ?, quality_decision_json = ? WHERE id = ?",
+                conclusion,
+                decisionJson,
+                launchId);
+    }
+
+    public java.util.Optional<String> qualityDecisionOf(String launchId) {
+        java.util.List<String> rows = jdbc.query(
+                "SELECT quality_decision_json FROM experiment_launches WHERE id = ?",
+                (rs, i) -> rs.getString(1),
+                launchId);
+        // 列可为 NULL；Optional.of(null) 会直接抛 NPE，这里必须显式判空。
+        return rows.isEmpty() || rows.get(0) == null
+                ? java.util.Optional.empty()
+                : java.util.Optional.of(rows.get(0));
+    }
+
     public List<LaunchRow> findAll() {
         return jdbc.query("SELECT * FROM experiment_launches ORDER BY created_at DESC", this::map);
     }

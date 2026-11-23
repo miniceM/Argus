@@ -1,0 +1,192 @@
+package com.argus.execution;
+
+import com.argus.evaluation.BuiltinExecutors;
+import com.argus.evaluation.QualityJudge;
+import com.argus.evaluation.QualityRule;
+import com.argus.evaluation.TypedEvaluationResult;
+import com.argus.launch.LaunchRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/**
+ * 评分与质量结论：执行完成之后，把"输出"变成"证据"。
+ *
+ * <p>三条纪律：
+ * <ol>
+ *   <li>只跑 Manifest 里冻结的指标，不读"当前默认选择"；</li>
+ *   <li>item 级指标在条目成功时立刻评，run 级指标（如 pass rate）在收口时评；</li>
+ *   <li>结论由 {@link QualityJudge} 按冻结策略判定，缺证据一律 UNKNOWN，不用 0 分代替。</li>
+ * </ol>
+ */
+@Service
+public class LaunchScoringService {
+
+    private static final Logger log = LoggerFactory.getLogger(LaunchScoringService.class);
+    private static final String RUN_SCOPE_ITEM = "__run__";
+
+    private final BuiltinExecutors executors;
+    private final QualityJudge judge;
+    private final EvaluationRepository results;
+    private final LaunchRepository launches;
+    private final ObjectMapper mapper;
+
+    public LaunchScoringService(
+            BuiltinExecutors executors,
+            QualityJudge judge,
+            EvaluationRepository results,
+            LaunchRepository launches,
+            ObjectMapper mapper) {
+        this.executors = executors;
+        this.judge = judge;
+        this.results = results;
+        this.launches = launches;
+        this.mapper = mapper;
+    }
+
+    /** 条目成功后的 item 级评分。 */
+    public void scoreItem(String launchId, String datasetItemId, JsonNode output, Map<String, Object> manifest) {
+        JsonNode expected = expectedOutput(manifest, datasetItemId);
+        for (Map<String, Object> binding : bindings(manifest)) {
+            if (!"item".equals(String.valueOf(binding.get("scope")))) {
+                continue;
+            }
+            String evaluatorId = String.valueOf(binding.get("id"));
+            try {
+                TypedEvaluationResult result = executors.execute(evaluatorId, output, expected, null);
+                results.insert(launchId, datasetItemId, evaluatorId, stringOf(binding.get("binding_id")), result);
+            } catch (Exception e) {
+                // 单个指标失败不能假装成功，也不能拖垮其他指标：记录后由判定层当作"缺证据"。
+                log.warn("指标 {} 在 {}/{} 上执行失败: {}", evaluatorId, launchId, datasetItemId, e.getMessage());
+            }
+        }
+    }
+
+    /** 收口：run 级指标 + 逐条判定 + Launch 结论。 */
+    public void finalizeLaunch(String launchId, Map<String, Object> manifest) {
+        scoreRunScope(launchId, manifest);
+
+        List<QualityRule> rules = rules(manifest);
+        Map<String, List<EvaluationRepository.ResultRow>> grouped = results.byItem(launchId);
+        List<QualityJudge.ItemDecision> decisions = new ArrayList<>();
+        for (Map.Entry<String, List<EvaluationRepository.ResultRow>> entry : grouped.entrySet()) {
+            if (RUN_SCOPE_ITEM.equals(entry.getKey())) {
+                continue;
+            }
+            Map<String, TypedEvaluationResult> byEvaluator = new LinkedHashMap<>();
+            for (EvaluationRepository.ResultRow row : entry.getValue()) {
+                byEvaluator.put(row.evaluatorId(), row.toTyped());
+            }
+            decisions.add(judge.decideItem(entry.getKey(), rules, byEvaluator));
+        }
+
+        QualityJudge.LaunchDecision decision = judge.decideLaunch(decisions);
+        launches.updateQuality(launchId, decision.conclusion(), writeJson(decision.toPayload()));
+        log.info(
+                "Launch {} 质量结论 {}（未知原因 {} 条，违反 {} 条）",
+                launchId,
+                decision.conclusion(),
+                decision.unknownReasons().size(),
+                decision.violations().size());
+    }
+
+    /**
+     * run 级指标：把已存的 item 结果组装成 `item_results`，再交给执行器。
+     * 只读库里的结果，不重新调用 Agent。
+     */
+    private void scoreRunScope(String launchId, Map<String, Object> manifest) {
+        List<Map<String, Object>> itemResults = new ArrayList<>();
+        results.byItem(launchId).forEach((itemId, rows) -> {
+            if (RUN_SCOPE_ITEM.equals(itemId)) {
+                return;
+            }
+            List<Map<String, Object>> evaluations = new ArrayList<>();
+            for (EvaluationRepository.ResultRow row : rows) {
+                Map<String, Object> score = new LinkedHashMap<>();
+                score.put("name", row.evaluatorId());
+                score.put("value", row.numericValue() != null ? row.numericValue() : row.booleanValue());
+                evaluations.add(score);
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("dataset_item_id", itemId);
+            item.put("evaluations", evaluations);
+            itemResults.add(item);
+        });
+
+        JsonNode itemResultsNode = mapper.valueToTree(itemResults);
+        for (Map<String, Object> binding : bindings(manifest)) {
+            if (!"run".equals(String.valueOf(binding.get("scope")))) {
+                continue;
+            }
+            String evaluatorId = String.valueOf(binding.get("id"));
+            try {
+                TypedEvaluationResult result = executors.execute(evaluatorId, null, null, itemResultsNode);
+                results.insert(launchId, RUN_SCOPE_ITEM, evaluatorId, stringOf(binding.get("binding_id")), result);
+            } catch (Exception e) {
+                log.warn("run 级指标 {} 在 {} 上执行失败: {}", evaluatorId, launchId, e.getMessage());
+            }
+        }
+    }
+
+    // ---- Manifest 读取 ----
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> bindings(Map<String, Object> manifest) {
+        Object raw = manifest.get("evaluators");
+        return raw instanceof List ? (List<Map<String, Object>>) raw : List.of();
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<QualityRule> rules(Map<String, Object> manifest) {
+        Object policy = manifest.get("quality_policy");
+        if (!(policy instanceof Map<?, ?> policyMap)) {
+            return List.of();
+        }
+        Object raw = policyMap.get("rules");
+        if (!(raw instanceof List<?> list)) {
+            return List.of();
+        }
+        List<QualityRule> rules = new ArrayList<>();
+        for (Object entry : list) {
+            rules.add(QualityRule.fromMap((Map<String, Object>) entry));
+        }
+        return rules;
+    }
+
+    @SuppressWarnings("unchecked")
+    private JsonNode expectedOutput(Map<String, Object> manifest, String datasetItemId) {
+        Object dataset = manifest.get("dataset");
+        if (!(dataset instanceof Map<?, ?> datasetMap)) {
+            return mapper.createObjectNode();
+        }
+        Object items = datasetMap.get("items");
+        if (!(items instanceof List<?> list)) {
+            return mapper.createObjectNode();
+        }
+        for (Object raw : list) {
+            Map<String, Object> row = (Map<String, Object>) raw;
+            if (datasetItemId.equals(String.valueOf(row.get("id")))) {
+                return mapper.valueToTree(row.get("expected_output"));
+            }
+        }
+        return mapper.createObjectNode();
+    }
+
+    private String writeJson(Object payload) {
+        try {
+            return mapper.writeValueAsString(payload);
+        } catch (Exception e) {
+            throw new IllegalStateException("质量判定序列化失败", e);
+        }
+    }
+
+    private static String stringOf(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+}

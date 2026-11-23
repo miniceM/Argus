@@ -297,10 +297,25 @@ onMounted(bootstrap);
     <div v-if="execution" style="margin-top: 16px">
       <h2>
         执行状态 · <span class="badge" :class="execution.status === 'COMPLETED' ? 'ok' : 'warn'">{{ execution.status }}</span>
+        · 质量结论
+        <span
+          class="badge"
+          :class="
+            execution.quality_conclusion === 'pass'
+              ? 'ok'
+              : execution.quality_conclusion === 'fail'
+                ? 'warn'
+                : 'muted'
+          "
+        >{{ execution.quality_conclusion }}</span>
       </h2>
       <p class="muted" style="margin-top: 0">
         成功 {{ execution.succeeded }} / 失败 {{ execution.failed }} / 取消 {{ execution.cancelled }}
+        · 评分 {{ execution.evaluation_count }} 条
         · 「失败」含超时；重试只增 Attempt，不增样本。
+      </p>
+      <p v-if="execution.quality_decision && execution.quality_decision.unknown_reasons.length" class="muted">
+        证据不足：{{ execution.quality_decision.unknown_reasons.join("；") }}
       </p>
       <table>
         <thead>
@@ -310,6 +325,7 @@ onMounted(bootstrap);
             <th>尝试</th>
             <th>耗时</th>
             <th>trace</th>
+            <th>评分</th>
             <th>错误</th>
           </tr>
         </thead>
@@ -322,6 +338,13 @@ onMounted(bootstrap);
             <td>{{ item.attempts }}</td>
             <td>{{ item.duration_ms ?? "—" }} ms</td>
             <td class="mono">{{ item.trace_id ? item.trace_id.slice(0, 12) + "…" : "—" }}</td>
+            <td>
+              <span v-for="score in item.evaluations ?? []" :key="score.evaluator_id" class="badge muted"
+                    style="margin-right: 4px">
+                {{ score.evaluator_id }}={{ score.value }}
+              </span>
+              <span v-if="!(item.evaluations ?? []).length" class="muted">—</span>
+            </td>
             <td class="muted">{{ item.error_code ?? "—" }}</td>
           </tr>
         </tbody>

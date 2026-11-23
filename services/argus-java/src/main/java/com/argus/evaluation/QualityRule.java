@@ -34,6 +34,23 @@ public record QualityRule(
         return payload;
     }
 
+    /** 从冻结 Manifest 的 `quality_policy.rules[]` 还原规则（只读，用于判定）。 */
+    public static QualityRule fromMap(Map<String, Object> row) {
+        Object threshold = row.get("threshold");
+        return new QualityRule(
+                String.valueOf(row.get("evaluator_id")),
+                row.get("operator") == null ? null : String.valueOf(row.get("operator")),
+                threshold instanceof Number number ? number.doubleValue() : null,
+                row.get("expected_value"),
+                row.get("result_type") == null ? "numeric" : String.valueOf(row.get("result_type")),
+                row.get("required") == null || Boolean.TRUE.equals(row.get("required")),
+                Boolean.TRUE.equals(row.get("critical")),
+                row.get("unknown_handling") == null
+                        ? QualityPolicy.UNKNOWN_HANDLING_BLOCKS_RELEASE
+                        : String.valueOf(row.get("unknown_handling")),
+                row.get("note") == null ? null : String.valueOf(row.get("note")));
+    }
+
     public static QualityRule numeric(String evaluatorId, String operator, double threshold) {
         return new QualityRule(
                 evaluatorId, operator, threshold, null, "numeric", true, false,

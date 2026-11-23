@@ -148,6 +148,24 @@ curl -X POST localhost:8090/api/v1/evaluators/resolution_bucket/preview \
 # {"evaluator_id":"resolution_bucket","value":"review","data_type":"CATEGORICAL",...}
 ```
 
+### 评分与质量结论（P4-b-1）
+
+```text
+条目成功 → item 级指标评分 → evaluation_results
+全部收口 → run 级指标（run_pass_rate）→ QualityJudge → quality_conclusion
+```
+
+| 结论 | 含义 |
+|---|---|
+| `pass` | 全部必要规则满足 |
+| `fail` | 有必要的、已知的违反 |
+| `unknown` | 有必要的规则拿不到证据（**缺证据优先于已知违反**） |
+
+`unknown` 是"不可发布"，不是"失败"；它不会被 0 分或平均分洗成 pass。
+完整判定过程（逐规则结论/原因）存在 `quality_decision_json`，`GET /{id}/execution` 会返回。
+
+`evaluation_results` 的值按类型分列存放：布尔 `false`、数值 `0`、文本缺失是三种不同事实。
+
 ### 执行器对拍（改语义前必读）
 
 ```bash
@@ -184,7 +202,7 @@ mvn -q test -Dtest=EvaluatorVectorsTest
 ```bash
 export ARGUS_CREDENTIAL_KEY=$(python3 -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())")
 
-mvn -q test                   # 111 个用例（H2 内存库）
+mvn -q test                   # 120 个用例（H2 内存库）
 mvn -q spring-boot:run        # 默认 :8090，数据落 ./data/argus-java
 
 # 接生产库：

@@ -158,6 +158,13 @@ export interface LaunchList {
   launches: LaunchView[];
 }
 
+export interface EvaluationResultView {
+  evaluator_id: string;
+  value_type: string;
+  value: unknown;
+  comment: string | null;
+}
+
 export interface ExecutionItem {
   dataset_item_id: string;
   status: string;
@@ -167,6 +174,7 @@ export interface ExecutionItem {
   duration_ms: number | null;
   trace_id: string | null;
   output: unknown;
+  evaluations?: EvaluationResultView[];
 }
 
 export interface ExecutionStatus {
@@ -176,4 +184,13 @@ export interface ExecutionStatus {
   succeeded: number;
   failed: number;
   cancelled: number;
+  pending: number;
+  evaluation_count: number;
+  quality_conclusion: string;
+  quality_decision: {
+    conclusion: string;
+    decided: boolean;
+    unknown_reasons: string[];
+    violations: string[];
+  } | null;
 }

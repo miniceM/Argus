@@ -43,6 +43,7 @@ public class ExecutionWorker {
     private final ExecutionRepository executions;
     private final LaunchRepository launches;
     private final AgentInvoker invoker;
+    private final LaunchScoringService scoring;
     private final ObjectMapper mapper;
 
     private final boolean enabled;
@@ -55,11 +56,13 @@ public class ExecutionWorker {
     private final ExecutorService pool;
     /** Manifest 不可变，按 launch 缓存解析结果；数量受"本进程执行过的 Launch 数"约束。 */
     private final Map<String, Profile> plans = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, Object>> manifests = new ConcurrentHashMap<>();
 
     public ExecutionWorker(
             ExecutionRepository executions,
             LaunchRepository launches,
             AgentInvoker invoker,
+            LaunchScoringService scoring,
             ObjectMapper mapper,
             @Value("${argus.worker.enabled:true}") boolean enabled,
             @Value("${argus.worker.lease-seconds:120}") int leaseSeconds,
@@ -68,6 +71,7 @@ public class ExecutionWorker {
         this.executions = executions;
         this.launches = launches;
         this.invoker = invoker;
+        this.scoring = scoring;
         this.mapper = mapper;
         this.enabled = enabled;
         this.leaseSeconds = Math.max(30, leaseSeconds);
@@ -169,7 +173,7 @@ public class ExecutionWorker {
         String status = outcome.success()
                 ? "succeeded"
                 : (AgentInvoker.CODE_TIMEOUT.equals(outcome.errorCode()) ? "timed_out" : "failed");
-        finish(
+        int written = finish(
                 item,
                 status,
                 outcome.attempts().size(),
@@ -178,9 +182,19 @@ public class ExecutionWorker {
                 outputJson,
                 outcome.traceId(),
                 outcome.durationMs());
+
+        // 只在"结果确实写回成功"时评分：租约失效的结果已被丢弃，评分它等于给假证据。
+        if (written > 0 && "succeeded".equals(status) && outputJson != null) {
+            try {
+                scoring.scoreItem(
+                        item.launchId(), item.datasetItemId(), mapper.readTree(outputJson), manifestOf(item.launchId()));
+            } catch (Exception e) {
+                log.warn("条目 {} 评分失败: {}", item.id(), e.getMessage());
+            }
+        }
     }
 
-    private void finish(
+    private int finish(
             ExecutionRepository.ItemRow item,
             String status,
             int attempts,
@@ -196,6 +210,7 @@ public class ExecutionWorker {
             // 租约已过期并被他人接管：这次结果作废，但不掩盖事实。
             log.warn("执行项 {} 的租约已失效，丢弃本次结果（可能已被其他 worker 接管）", item.id());
         }
+        return rows;
     }
 
     private void finalizeLaunches() {
@@ -213,17 +228,30 @@ public class ExecutionWorker {
             int failed = executions.countByStatus(launchId, "failed") + executions.countByStatus(launchId, "timed_out");
             String aggregate = failed == 0 ? "COMPLETED" : (succeeded == 0 ? "FAILED" : "PARTIAL_FAILED");
             executions.finish(launchId, aggregate);
+            try {
+                scoring.finalizeLaunch(launchId, manifestOf(launchId));
+            } catch (Exception e) {
+                // 判定失败不能把已完成的执行改回去；记录后保持结论为 unknown。
+                log.error("Launch {} 质量判定失败", launchId, e);
+            }
             plans.remove(launchId);
+            manifests.remove(launchId);
         }
     }
 
     // ---- Manifest 读取 ----
 
+    private Map<String, Object> manifestOf(String launchId) {
+        return manifests.computeIfAbsent(launchId, id -> {
+            LaunchRepository.LaunchRow launch = launches
+                    .findById(id)
+                    .orElseThrow(() -> new IllegalStateException("Launch 不存在: " + id));
+            return readManifest(launch.manifestJson());
+        });
+    }
+
     private Profile loadProfile(String launchId) {
-        LaunchRepository.LaunchRow launch = launches
-                .findById(launchId)
-                .orElseThrow(() -> new IllegalStateException("Launch 不存在: " + launchId));
-        Map<String, Object> manifest = readManifest(launch.manifestJson());
+        Map<String, Object> manifest = manifestOf(launchId);
         Map<String, Object> agent = asMap(manifest.get("agent"));
         Map<String, Object> policy = asMap(manifest.get("execution_policy"));
 
@@ -243,10 +271,7 @@ public class ExecutionWorker {
     }
 
     private String readInput(ExecutionRepository.ItemRow item) {
-        LaunchRepository.LaunchRow launch = launches
-                .findById(item.launchId())
-                .orElseThrow(() -> new IllegalStateException("Launch 不存在: " + item.launchId()));
-        Map<String, Object> manifest = readManifest(launch.manifestJson());
+        Map<String, Object> manifest = manifestOf(item.launchId());
         Object items = asMap(manifest.get("dataset")).get("items");
         if (items instanceof List<?> list) {
             for (Object raw : list) {

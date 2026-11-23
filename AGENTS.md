@@ -213,6 +213,8 @@ make web-test       # services/argus-web：vitest（另跑 web-build 做类型�
   切换实现后 MUST 重新批准基线，禁止沿用旧 PASS。
 - 执行语义 MUST 保持：一个 DatasetItem 只有一条逻辑执行（重试只增 Attempt）、取消用代际隔离迟到结果、
   执行只读 Manifest 不读"最新配置"、`traceparent` 必须传播。
+- 质量判定 MUST fail-closed：必要规则缺证据 → `unknown`，且**缺证据优先于已知违反**；
+  禁止用 0 分、默认 pass 或平均分掩盖缺失证据。结论与判定明细 MUST 一并留存（可审计）。
 - 评测执行器的语义 MUST 以 `services/argus-java/src/test/resources/evaluator-vectors.json` 为准：
   改执行器逻辑后 MUST 运行 `python3 scripts/export_evaluator_vectors.py --write` 重新生成向量，
   并由 `EvaluatorVectorsTest` 全绿；禁止手写期望值绕过对拍。

@@ -91,6 +91,14 @@ web-test:
 web-build:
 	cd services/argus-web && npm run build
 
+# 一键启动 A(bridge:8099) → B(java:8090) → 前端(vite:5173) 并做验收自检。
+# 前台常驻，Ctrl-C 一键停三个进程；--check 自检后自动退出，便于 CI。
+dev-all:
+	python3 scripts/serve_all.py
+
+dev-all-check:
+	python3 scripts/serve_all.py --check
+
 # 真机 Langfuse 冒烟（读 .env.langfuse，只读、只输出掩码）
 langfuse-smoke:
 	python3 scripts/smoke_langfuse.py

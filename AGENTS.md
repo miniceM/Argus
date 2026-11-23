@@ -201,6 +201,12 @@ make java-test      # services/argus-java：mvn test
 make web-test       # services/argus-web：vitest（另跑 web-build 做类型检查与构建）
 ```
 
+本地联调/验收用 `make dev-all`：一键起 A(8099) → B(8090) → 前端(5173) 并做逐层自检，
+前台常驻、Ctrl-C 一键停；`make dev-all-check` 自检后自动退出，便于 CI 或快速体检。
+脚本 `scripts/serve_all.py` 已处理三个坑：Java 必须用 `127.0.0.1` 而非 `localhost` 连 Bridge
+（后者在 macOS 解析到 `::1`，Bridge 只绑 IPv4）；本地探测绕开 `http_proxy`，但保留 Bridge 出网代理；
+Vite 用 `--strictPort` 防止端口漂移导致验收连错实例。
+
 - 两者 MUST 在涉及各自改动的 PR 中通过；`make validate` 的 8 步仍以现有 Runner/Console 为准。
 - Bridge 的响应契约变更 MUST 同步 `docs/langfuse-bridge-api.md`，且 `snapshot_digest` 口径变化属破坏性变更。
 - Java 侧 MUST NOT 引入 Langfuse SDK 或直连 Langfuse；**所有 Langfuse 交互（SDK / REST / OTLP）只在 A 模块**，

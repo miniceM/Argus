@@ -3,16 +3,18 @@ package com.argus.execution;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
- * 执行状态的持久化与状态迁移。
+ * 执行状态的持久化、租约队列与状态迁移。
  *
- * <p>所有状态变更都用**条件更新**（`WHERE status = ?`），而不是"先读后写"：
- * 多实例/重试/取消并发时，只有真正把行从旧状态改成新状态的那一次算成功。
+ * <p>所有状态变更都用**条件更新**（`WHERE status = ?` / `WHERE lease_token = ?`），
+ * 而不是"先读后写"：多 worker、多实例、取消并发时，只有真正把行从旧状态改成新状态的那一次算成功。
  * 这是 Python 侧 CAS 语义在 SQL 层的等价实现。
  */
 @Repository
@@ -29,6 +31,9 @@ public class ExecutionRepository {
             String outputJson,
             String traceId,
             Integer durationMs,
+            String leaseToken,
+            OffsetDateTime leaseExpiresAt,
+            String workerId,
             OffsetDateTime startedAt,
             OffsetDateTime finishedAt) {
     }
@@ -52,10 +57,10 @@ public class ExecutionRepository {
         this.jdbc = jdbc;
     }
 
-    /** FROZEN → RUNNING：只有一次能成功，重复执行请求会拿到 0。 */
-    public int tryStart(String launchId) {
+    /** FROZEN → QUEUED：只有一次能成功；真正进入 RUNNING 由 worker 首次抢占时完成。 */
+    public int tryEnqueue(String launchId) {
         return jdbc.update(
-                "UPDATE experiment_launches SET status = 'RUNNING' WHERE id = ? AND status = 'FROZEN'", launchId);
+                "UPDATE experiment_launches SET status = 'QUEUED' WHERE id = ? AND status = 'FROZEN'", launchId);
     }
 
     public Optional<String> statusOf(String launchId) {
@@ -72,17 +77,23 @@ public class ExecutionRepository {
                 .findFirst();
     }
 
+    /** QUEUED → RUNNING：第一个 worker 抢到任务时置位，重复调用无副作用。 */
+    public int markRunning(String launchId) {
+        return jdbc.update(
+                "UPDATE experiment_launches SET status = 'RUNNING' WHERE id = ? AND status = 'QUEUED'", launchId);
+    }
+
     /**
      * 取消：未开始的直接置 CANCELLED；执行中的转 CANCELLING 并把代际 +1，
      * 使所有已在飞行的任务在写入前被判定为过期。
      */
     public int requestCancel(String launchId) {
-        int frozen = jdbc.update(
+        int untouched = jdbc.update(
                 "UPDATE experiment_launches SET status = 'CANCELLED', generation = generation + 1 "
-                        + "WHERE id = ? AND status = 'FROZEN'",
+                        + "WHERE id = ? AND status IN ('FROZEN', 'QUEUED')",
                 launchId);
-        if (frozen > 0) {
-            return frozen;
+        if (untouched > 0) {
+            return untouched;
         }
         return jdbc.update(
                 "UPDATE experiment_launches SET status = 'CANCELLING', generation = generation + 1 "
@@ -92,13 +103,27 @@ public class ExecutionRepository {
 
     public int finish(String launchId, String status) {
         return jdbc.update(
-                "UPDATE experiment_launches SET status = ? WHERE id = ? AND status IN ('RUNNING', 'CANCELLING')",
+                "UPDATE experiment_launches SET status = ? "
+                        + "WHERE id = ? AND status IN ('QUEUED', 'RUNNING', 'CANCELLING')",
                 status,
                 launchId);
     }
 
+    /** 取消时把还没被抢走的条目直接置为 cancelled：它们不该再被任何 worker 领走。 */
+    public int cancelPendingItems(String launchId) {
+        return jdbc.update(
+                """
+                UPDATE execution_items
+                   SET status = 'cancelled', finished_at = now(), lease_token = NULL, lease_expires_at = NULL
+                 WHERE launch_id = ? AND status = 'pending'
+                """,
+                launchId);
+    }
+
     public void deleteItems(String launchId) {
-        jdbc.update("DELETE FROM execution_attempts WHERE item_id IN (SELECT id FROM execution_items WHERE launch_id = ?)", launchId);
+        jdbc.update(
+                "DELETE FROM execution_attempts WHERE item_id IN (SELECT id FROM execution_items WHERE launch_id = ?)",
+                launchId);
         jdbc.update("DELETE FROM execution_items WHERE launch_id = ?", launchId);
     }
 
@@ -110,18 +135,6 @@ public class ExecutionRepository {
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 row.id(), row.launchId(), row.datasetItemId(), row.status(), row.attemptCount(), row.startedAt());
-    }
-
-    public int markItemRunning(String itemId) {
-        return jdbc.update(
-                "UPDATE execution_items SET status = 'running', started_at = now() WHERE id = ? AND status = 'pending'",
-                itemId);
-    }
-
-    public int markItemCancelled(String itemId) {
-        return jdbc.update(
-                "UPDATE execution_items SET status = 'cancelled', finished_at = now() WHERE id = ? AND status IN ('pending','running')",
-                itemId);
     }
 
     public void insertAttempt(AttemptRow row) {
@@ -136,8 +149,63 @@ public class ExecutionRepository {
                 row.durationMs(), row.traceparent(), row.startedAt(), row.finishedAt());
     }
 
-    public void finishItem(
+    // ---- 租约队列 ----
+
+    /**
+     * 抢占待执行项：先选候选，再用条件更新逐条抢占。
+     *
+     * <p>条件更新是唯一仲裁：多个 worker（或多实例）同时抢同一条，只有把
+     * `status='pending'` 改成 `running` 的那一次会成功。
+     */
+    public List<ItemRow> claim(String workerId, int limit, int leaseSeconds) {
+        List<String> candidates = jdbc.query(
+                "SELECT id FROM execution_items WHERE status = 'pending' ORDER BY dataset_item_id LIMIT ?",
+                (rs, i) -> rs.getString(1),
+                limit);
+        List<ItemRow> claimed = new ArrayList<>();
+        // 过期时间在 Java 侧计算：H2 不支持 `? * INTERVAL '1' SECOND`，
+        // 而表达式改动会让 PG/H2 出现两套 SQL，得不偿失。
+        java.time.OffsetDateTime expiresAt =
+                java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).plusSeconds(leaseSeconds);
+        for (String id : candidates) {
+            String token = UUID.randomUUID().toString();
+            int rows = jdbc.update(
+                    """
+                    UPDATE execution_items
+                       SET status = 'running', lease_token = ?, worker_id = ?,
+                           lease_expires_at = ?,
+                           started_at = COALESCE(started_at, now())
+                     WHERE id = ? AND status = 'pending'
+                    """,
+                    token,
+                    workerId,
+                    expiresAt,
+                    id);
+            if (rows == 1) {
+                claimed.add(findItem(id).orElseThrow());
+            }
+        }
+        return claimed;
+    }
+
+    /** 租约过期的 running 项回到 pending：崩溃 worker 的任务由此被接管。 */
+    public int recoverExpired() {
+        return jdbc.update(
+                """
+                UPDATE execution_items
+                   SET status = 'pending', lease_token = NULL, lease_expires_at = NULL, worker_id = NULL
+                 WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < now()
+                """);
+    }
+
+    public Optional<ItemRow> findItem(String id) {
+        return jdbc.query("SELECT * FROM execution_items WHERE id = ?", this::mapItem, id).stream().findFirst();
+    }
+
+    /** 只有持有当前租约的 worker 才能写回结果；过期 worker 的迟到写入被丢弃。 */
+    public int finishItemGuarded(
             String itemId,
+            String leaseToken,
             String status,
             int attemptCount,
             String errorCode,
@@ -145,18 +213,41 @@ public class ExecutionRepository {
             String outputJson,
             String traceId,
             Integer durationMs) {
-        jdbc.update(
+        return jdbc.update(
                 """
                 UPDATE execution_items
                    SET status = ?, attempt_count = ?, error_code = ?, error_message = ?,
-                       output_json = ?, trace_id = ?, duration_ms = ?, finished_at = now()
-                 WHERE id = ?
+                       output_json = ?, trace_id = ?, duration_ms = ?, finished_at = now(),
+                       lease_token = NULL, lease_expires_at = NULL
+                 WHERE id = ? AND lease_token = ?
                 """,
-                status, attemptCount, errorCode, errorMessage, outputJson, traceId, durationMs, itemId);
+                status, attemptCount, errorCode, errorMessage, outputJson, traceId, durationMs,
+                itemId, leaseToken);
+    }
+
+    public int pendingCount(String launchId) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(1) FROM execution_items WHERE launch_id = ? AND status IN ('pending','running')",
+                Integer.class,
+                launchId);
+        return count == null ? 0 : count;
+    }
+
+    /**
+     * 处于执行态、需要被收口的 Launch。
+     *
+     * <p>不能写成"join 未终态条目"：最后一条刚跑完时集合会变空，Launch 就永远停在 RUNNING。
+     * 收口条件应由调用方用 {@link #pendingCount(String)} 判断。
+     */
+    public List<String> launchesInProgress() {
+        return jdbc.queryForList(
+                "SELECT id FROM experiment_launches WHERE status IN ('QUEUED','RUNNING','CANCELLING')",
+                String.class);
     }
 
     public List<ItemRow> itemsOf(String launchId) {
-        return jdbc.query("SELECT * FROM execution_items WHERE launch_id = ? ORDER BY dataset_item_id", this::mapItem, launchId);
+        return jdbc.query(
+                "SELECT * FROM execution_items WHERE launch_id = ? ORDER BY dataset_item_id", this::mapItem, launchId);
     }
 
     public int countByStatus(String launchId, String status) {
@@ -180,6 +271,9 @@ public class ExecutionRepository {
                 rs.getString("output_json"),
                 rs.getString("trace_id"),
                 (Integer) rs.getObject("duration_ms"),
+                rs.getString("lease_token"),
+                rs.getObject("lease_expires_at", OffsetDateTime.class),
+                rs.getString("worker_id"),
                 rs.getObject("started_at", OffsetDateTime.class),
                 rs.getObject("finished_at", OffsetDateTime.class));
     }

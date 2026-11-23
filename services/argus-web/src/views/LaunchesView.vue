@@ -113,12 +113,12 @@ function stopPolling() {
 
 async function refreshExecution(id: string) {
   execution.value = await api.execution(id);
-  if (["RUNNING", "CANCELLING"].includes(execution.value.status) && pollTimer === null) {
+  if (["QUEUED", "RUNNING", "CANCELLING"].includes(execution.value.status) && pollTimer === null) {
     pollTimer = window.setInterval(() => {
       void refreshExecution(id).catch(() => stopPolling());
     }, 800);
   }
-  if (!["RUNNING", "CANCELLING"].includes(execution.value.status)) {
+  if (!["QUEUED", "RUNNING", "CANCELLING"].includes(execution.value.status)) {
     stopPolling();
   }
 }
@@ -258,14 +258,11 @@ onMounted(bootstrap);
     <div class="row" style="align-items: center; margin-bottom: 8px">
       <h2 style="margin: 0; flex: 1">冻结内容 · {{ detail.name }}</h2>
       <div style="flex: 0">
-        <button
-          v-if="execution === null || ['FROZEN', 'CANCELLED', 'FAILED', 'PARTIAL_FAILED'].includes(execution.status)"
-          @click="run"
-        >
+        <button v-if="execution === null || execution.status === 'FROZEN'" @click="run">
           执行
         </button>
         <button
-          v-if="execution && ['RUNNING', 'CANCELLING'].includes(execution.status)"
+          v-if="execution && ['QUEUED', 'RUNNING', 'CANCELLING'].includes(execution.status)"
           class="ghost"
           @click="cancel"
         >

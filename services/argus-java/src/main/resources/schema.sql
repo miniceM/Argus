@@ -106,3 +106,12 @@ CREATE TABLE IF NOT EXISTS execution_attempts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_execution_attempts_item ON execution_attempts (item_id, attempt_no);
+
+-- 租约队列：执行项在数据库里排队，worker 用条件更新抢占。
+-- 不引入 Redis 的取舍：抢占与状态写入在同一事务里完成，避免"队列已消费但状态没落库"；
+-- 进程崩溃后靠 lease_expires_at 过期 + 回收器接管。
+ALTER TABLE execution_items ADD COLUMN IF NOT EXISTS lease_token VARCHAR(64);
+ALTER TABLE execution_items ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMP(6) WITH TIME ZONE;
+ALTER TABLE execution_items ADD COLUMN IF NOT EXISTS worker_id VARCHAR(64);
+
+CREATE INDEX IF NOT EXISTS idx_execution_items_claim ON execution_items (status, lease_expires_at);

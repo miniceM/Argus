@@ -1,6 +1,6 @@
 # Argus 重构路线图：Python 侧缩为 Langfuse 桥接，Java 侧承接控制面
 
-> 状态：P0–P2b、P3-a 已落地；P3-b（队列/恢复）与执行器、评分待续（2026-11-23）
+> 状态：P0–P3b 已落地；执行器与评分待续（2026-11-23）
 > 依据：`docs/product-boundaries.md`、`AGENTS.md` §2、`docs/usage-guide.md`
 
 ---
@@ -197,6 +197,46 @@ Langfuse
 
 **验收（正式）**：故障注入（杀进程、断 Redis、超时）后不丢任务、不串尝试；
 `Agent 调用次数 = 1` 在"仅重试评测"路径上仍可验证。
+
+---
+
+### P3-b · 队列持久化与崩溃接管 —— ✅ 已交付（2026-11-23）
+
+**实现方式：数据库租约队列，而不是 Redis Streams**
+
+| 方案 | 代价 |
+|---|---|
+| Redis Streams（Python 现方案） | 多一个组件；抢占与状态落库跨两个存储，必须自己处理"消费了但没写库" |
+| **数据库租约（本方案）** | 抢占与状态写入在同一事务；代价是轮询而非推送（1s 间隔可接受） |
+
+选后者的理由：本期真正要的保证是"不丢任务、可接管、不串尝试"，而不是高吞吐。
+用已有的 PostgreSQL 就能做到，不必新增运维面。Redis Streams 留作吞吐量需要时的替换项，
+接口已收敛在 `ExecutionRepository`（claim / recoverExpired / finishItemGuarded）。
+
+**机制**
+
+- `FROZEN → QUEUED → RUNNING`：入队与开跑分离，接口不再占用 HTTP 线程。
+- 抢占：`UPDATE ... SET status='running', lease_token=?, lease_expires_at=? WHERE id=? AND status='pending'`，
+  条件更新是唯一仲裁；多 worker/多实例只有一个能抢到。
+- 接管：`lease_expires_at` 过期后由回收器置回 `pending`，另一 worker 领取并执行。
+- 迟到写入：写回时 `WHERE lease_token = ?`，旧租约的 worker 即使跑完也改不动数据。
+- 取消：QUEUED 直接 CANCELLED 并把未领取项标记 cancelled；RUNNING 转 CANCELLING + 代际 +1。
+- 收口：worker 轮询执行中的 Launch，`pendingCount == 0` 时按成功/失败数聚合为
+  `COMPLETED / PARTIAL_FAILED / FAILED`；CANCELLING 收口为 CANCELLED。
+
+**验收证据**
+
+- `ExecutionQueueTest`：抢占互斥（A 抢到后 B 为空）、租约过期后 B 接管且 A 的迟到写入被拒（0 行）、
+  入队状态与重复入队 409、QUEUED 取消后条目不可再被领取。
+- `LaunchExecutionTest`：端到端仍全绿（QUEUED → RUNNING → COMPLETED）。
+- `mvn test` 72 passed。
+
+**仍未做**
+
+- `rate_limit_per_minute` 的每分钟配额（当前只限并发）。
+- `RESUME` / `RETRY_FAILED` 端点。
+- `execution_checkpoints` 抽象（P4"只重评不重调"的前置）。
+- **真实双进程接管未验证**：测试用"租约过期 + 另一 worker 领取"模拟，未起两个 JVM 做故障注入。
 
 ---
 

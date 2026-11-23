@@ -4,6 +4,7 @@ import com.argus.config.BridgeProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * Argus 控制面（Java 21）。
@@ -13,6 +14,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
  */
 @SpringBootApplication
 @EnableConfigurationProperties(BridgeProperties.class)
+@EnableScheduling
 public class ArgusApplication {
 
     public static void main(String[] args) {

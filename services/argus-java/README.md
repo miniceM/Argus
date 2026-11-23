@@ -5,9 +5,9 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 
 阶段规划见 [`docs/refactor/roadmap.md`](../../docs/refactor/roadmap.md)。
 
-## 当前阶段（P3-a）
+## 当前阶段（P3-b）
 
-桥接 + Registry / 凭据 + Launch 冻结 + **单进程执行编排**。队列与恢复属 P3-b。
+桥接 + Registry / 凭据 + Launch 冻结 + **持久化队列执行**（崩溃可接管）。评分属 P4。
 
 ### 业务端点（B 自己拥有）
 
@@ -85,6 +85,30 @@ manifest = {
 **三维摘要互相独立**：改阈值只动 `quality_policy`，`measurement` 不变——
 所以"收紧了判定"不会被误报成"Agent 回归"。
 
+### 队列与接管（P3-b）
+
+执行项先入队（`FROZEN → QUEUED`），由 worker 轮询领取：
+
+```text
+claim:   UPDATE ... SET status='running', lease_token=?, lease_expires_at=?
+         WHERE id=? AND status='pending'        -- 条件更新，多实例只有一个成功
+
+接管:    lease_expires_at 过期 → 回收器置回 pending → 别的 worker 领取
+
+写回:    UPDATE ... WHERE id=? AND lease_token=?  -- 旧租约的迟到结果改不动数据
+```
+
+不引入 Redis 的理由：抢占与状态写入需要同事务，跨存储会引入"消费了但没落库"的窗口。
+接口收敛在 `ExecutionRepository`，将来吞吐量需要时可替换为 Streams 而不动上层。
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `ARGUS_WORKER_ENABLED` | true | 关闭后只入队不执行（测试/维护用） |
+| `ARGUS_WORKER_POLL_MS` | 1000 | 轮询间隔 |
+| `ARGUS_WORKER_LEASE_SECONDS` | 120 | 租约时长；必须大于单次调用总耗时（超时×重试+余量） |
+| `ARGUS_WORKER_CONCURRENCY` | 4 | 单实例并发上限 |
+| `ARGUS_WORKER_BATCH` | 8 | 单轮最多领取条数 |
+
 ### 执行语义
 
 | 规则 | 实现 |
@@ -93,6 +117,7 @@ manifest = {
 | 取消隔离迟到结果 | 取消时 `generation + 1`；旧代际任务写回前校验代际，直接记 `cancelled` |
 | 只执行冻结内容 | 请求映射/超时/重试/并发全部读自 Manifest，不读"最新配置" |
 | traceparent | `00-<32hex>-<16hex>-01`，随每次调用传播（每次尝试同一条 trace） |
+| 状态 | `FROZEN → QUEUED → RUNNING → COMPLETED / PARTIAL_FAILED / FAILED`；取消为 `CANCELLED` |
 | 同步响应 | 3xx / 202 / 204 / 非 JSON 对象 / `answer_path` 为空 → `INVALID_RESPONSE` |
 | 超时 | `TIMEOUT`，明确表示"可能已在远端执行"，是否重放取决于业务幂等声明 |
 

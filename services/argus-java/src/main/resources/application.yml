@@ -23,6 +23,14 @@ argus:
     timeout: ${ARGUS_BRIDGE_TIMEOUT:10s}
   # 凭据信封密钥（base64 的 32 字节）。不配置时凭据接口返回 503，不会明文落库。
   credential-key: ${ARGUS_CREDENTIAL_KEY:}
+  worker:
+    # 租约队列执行器：进程内轮询，多实例靠条件更新抢任务，崩溃靠租约过期接管。
+    enabled: ${ARGUS_WORKER_ENABLED:true}
+    poll-interval-ms: ${ARGUS_WORKER_POLL_MS:1000}
+    initial-delay-ms: 500
+    lease-seconds: ${ARGUS_WORKER_LEASE_SECONDS:120}
+    concurrency: ${ARGUS_WORKER_CONCURRENCY:4}
+    batch: ${ARGUS_WORKER_BATCH:8}
   runner:
     # 冻结身份。build-id 必须来自真实构建（dev/latest 会被拒绝），
     # 与 Python 的 runner_identity 规则一致。

@@ -166,6 +166,24 @@ curl -X POST localhost:8090/api/v1/evaluators/resolution_bucket/preview \
 
 `evaluation_results` 的值按类型分列存放：布尔 `false`、数值 `0`、文本缺失是三种不同事实。
 
+### 真机验证（2026-11-23）
+
+在真实 Langfuse Cloud 上跑通：Bridge 读到 4 条数据集 → 冻结 → 执行 → 评分 → 结论。
+
+| 场景 | 结果 |
+|---|---|
+| 正例（被测 Agent 正常作答） | `COMPLETED` / 16 条评分 / `pass` |
+| 反例（Agent 故意答错） | `COMPLETED` / `fail` / 13 条违反项可追溯 |
+
+```bash
+make langfuse-dataset   # 建数据集（只需一次）
+make e2e-langfuse       # 正例
+make e2e-langfuse-fail  # 反例
+```
+
+**注意**：`dataset_version` 是读取时刻，同一份内容每次读都不同；数据集是否是"同一份"
+只能看 `snapshot_digest`（详见 `AGENTS.md`）。
+
 ### 执行器对拍（改语义前必读）
 
 ```bash

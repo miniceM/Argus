@@ -213,6 +213,9 @@ make web-test       # services/argus-web：vitest（另跑 web-build 做类型�
   切换实现后 MUST 重新批准基线，禁止沿用旧 PASS。
 - 执行语义 MUST 保持：一个 DatasetItem 只有一条逻辑执行（重试只增 Attempt）、取消用代际隔离迟到结果、
   执行只读 Manifest 不读"最新配置"、`traceparent` 必须传播。
+- **数据集的标识是 `snapshot_digest`，不是 `dataset_version`**：Langfuse 的 version 是读取时刻，
+  同一份内容每次读取都不同（Python 与 Java 一致）。跨 Launch 比较数据集只允许比 digest，
+  比 version 会把"没变"误报成"变了"。
 - 质量判定 MUST fail-closed：必要规则缺证据 → `unknown`，且**缺证据优先于已知违反**；
   禁止用 0 分、默认 pass 或平均分掩盖缺失证据。结论与判定明细 MUST 一并留存（可审计）。
 - 评测执行器的语义 MUST 以 `services/argus-java/src/test/resources/evaluator-vectors.json` 为准：

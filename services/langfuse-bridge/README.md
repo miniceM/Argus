@@ -81,6 +81,21 @@ make langfuse-smoke                       # 起本模块并做只读冒烟
 冒烟只做三件事：校验凭据与目标 project、按名字读一次数据集快照（含 `snapshot_digest`）、
 按 environment 列一次托管 Score 候选。全部只读，不创建/修改任何远端资源；输出一律掩码。
 
+还没有数据集时，先建一个（幂等，条目用固定 id）：
+
+```bash
+make langfuse-dataset      # 创建数据集 argus-smoke（4 条，覆盖意图/工具/升级/隐私）
+```
+
+端到端验证（bridge → java → 本地被测 Agent → 评分 → 结论）：
+
+```bash
+make e2e-langfuse          # 正例，期望 quality_conclusion = pass
+make e2e-langfuse-fail     # 反例（Agent 故意答错），期望 fail
+```
+
+> 反例不是可有可无的：全绿只能证明链路通，反例才能证明评分真的在判。
+
 可选项：`LANGFUSE_DATASET`（数据集名）、`LANGFUSE_DATASET_VERSION`（ISO-8601 UTC）、
 `LANGFUSE_ENVIRONMENT`（查候选用，需与 Rule 的 environment 过滤一致）。
 

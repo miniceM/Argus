@@ -1,6 +1,6 @@
 # Argus 重构路线图：Python 侧缩为 Langfuse 桥接，Java 侧承接控制面
 
-> 状态：P0–P4b1 已落地；快照/基准/门禁待续（2026-11-23）
+> 状态：P0–P4b1 已落地并完成真机验证；快照/基准/门禁待续（2026-11-23）
 > 依据：`docs/product-boundaries.md`、`AGENTS.md` §2、`docs/usage-guide.md`
 
 ---
@@ -314,6 +314,40 @@ Langfuse
 **为什么放后面**：这一层是项目的全部价值所在（冻结、不可变、fail-closed），迁移错误代价最高，必须等执行层稳定后再动。
 
 **验收**：与 `tests/` 中的反例语义等价——缺分 → UNKNOWN、跨环境 → NOT_COMPARABLE、历史契约 → 不复用旧 PASS。
+
+---
+
+### 真机验证（2026-11-23，Langfuse Cloud jp 区域）
+
+**环境**：真实 Langfuse Cloud（`jp.cloud.langfuse.com`），project `cmwsywzbf…`，
+数据集 `argus-smoke`（4 条，覆盖意图 / 工具 / 升级 / 隐私）。
+
+**已通过的两条链路**
+
+| 链路 | 结果 |
+|---|---|
+| Bridge 只读：凭据校验 → 数据集快照 → Score 候选 | 通过（候选 0 条，因尚未建 Evaluator/Rule） |
+| Bridge → Java → 本地被测 Agent → 评分 → 结论 | 通过：4 条执行成功、16 条评分、结论 `pass` |
+| 反例（Agent 故意答错） | 通过：结论 `fail`，13 条违反项可逐条追溯 |
+
+**真机暴露的重要语义：`dataset_version` 不是内容标识**
+
+Langfuse 的 dataset version 取的是**读取时刻**（Python 与 Java 两侧实现一致），
+同一份内容连续读两次会得到不同的 version，而 `snapshot_digest` 完全相同：
+
+```text
+version 2026-11-23T08:08:27.035118+00:00   digest 5cc28ea61425b056…
+version 2026-11-23T08:08:46.332568+00:00   digest 5cc28ea61425b056…   ← 内容没变
+```
+
+因此：**跨 Launch 判断"数据集是否相同"只能比 `snapshot_digest`**。
+拿 `dataset_version` 比较会把"没变"误报成"变了"，进而让可比性判断失效。
+这条已写入 `AGENTS.md`。
+
+**仍未验证**
+
+- 与 Python Runner 在同一数据集上的**结论对拍**（需要 Python 侧连同一 Langfuse project）。
+- Managed 评分采纳（读 Langfuse Score）在 Java 侧尚未实现，当前只有 builtin 评分。
 
 ---
 

@@ -94,3 +94,13 @@ web-build:
 # 真机 Langfuse 冒烟（读 .env.langfuse，只读、只输出掩码）
 langfuse-smoke:
 	python3 scripts/smoke_langfuse.py
+
+# 真机 Langfuse：先建数据集，再跑端到端（bridge → java → 本地被测 Agent）
+langfuse-dataset:
+	services/langfuse-bridge/.venv/bin/python scripts/bootstrap_langfuse_dataset.py
+
+e2e-langfuse:
+	python3 scripts/e2e_langfuse.py
+
+e2e-langfuse-fail:
+	python3 scripts/e2e_langfuse.py --agent-mode broken --expect fail

@@ -5,9 +5,9 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 
 阶段规划见 [`docs/refactor/roadmap.md`](../../docs/refactor/roadmap.md)。
 
-## 当前阶段（P2-a）
+## 当前阶段（P2-b）
 
-桥接连通性 + 只读面 + **Registry 与凭据库**。Launch 冻结见 P2-b。
+桥接连通性 + 只读面 + Registry / 凭据库 + **Launch 冻结**。执行为 P3。
 
 ### 业务端点（B 自己拥有）
 
@@ -22,6 +22,10 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 | `POST /api/v1/credentials` | 新建凭据（明文只进不出） |
 | `GET /api/v1/credentials` | 凭据列表（仅元数据与提示） |
 | `DELETE /api/v1/credentials/{id}` | 删除；被版本引用时 409 |
+| `POST /api/v1/experiment-launches` | 冻结一次评测：四维 Manifest + 三维契约摘要 |
+| `GET /api/v1/experiment-launches` | 列表（不含 Manifest） |
+| `GET /api/v1/experiment-launches/{id}` | 详情（含完整 Manifest） |
+| `GET /api/v1/evaluators` | 内置评测指标目录（9 个，含 `definition_digest`） |
 
 ### 桥接端点（只读转发，Langfuse 交互全部在 A）
 
@@ -57,6 +61,39 @@ web/                              对外端点与统一错误信封
 src/main/resources/schema.sql     可重复执行的 DDL（无 Flyway）
 ```
 
+### Launch 冻结产出了什么
+
+```text
+manifest = {
+  schema_version: "1.2",
+  dataset: {source, dataset_name, dataset_id, dataset_version, snapshot_digest, items[]},
+  langfuse_connection: {source: REQUEST_SCOPED|GLOBAL_ENV, base_url, project_id},   # 不含密钥
+  comparison: {environment, baseline_resolution: "none", comparison_policy_version},
+  agent: {agent_id, version, spec_digest, endpoint, request_mapping, ...},
+  evaluators: [绑定：definition_digest / artifact / runner / contract_status],
+  quality_policy: {rules[], policy_digest},
+  measurement_digest,
+  runner: {runner_version, build_id, mapping_engine_version, runtime: "java"},
+  execution_policy: {max_concurrency, timeout_seconds, max_retries, rate_limit_per_minute},
+  contract_digests: {measurement, quality_policy, aggregation_comparison}
+}
+```
+
+**三维摘要互相独立**：改阈值只动 `quality_policy`，`measurement` 不变——
+所以"收紧了判定"不会被误报成"Agent 回归"。
+
+### 摘要代际（迁移期必须知道）
+
+| 摘要 | 与 Python 一致？ |
+|---|---|
+| `definition_digest` / `policy_digest` | ✅ 已逐字节对拍 |
+| `binding_digest` / `measurement_digest` / Manifest | ❌ 必然不同 |
+
+原因：`measurement` 的输入包含 `runner` 身份与 `implementation_artifact`。
+换语言就是新的测量代际，**两代结论不可直接比较**，切换时必须重新批准基线。
+绑定上的 `contract_status = FROZEN_SEMANTICS_PENDING_EXECUTOR` 与
+`release_eligible = false` 就是在数据层标记"语义已冻结、执行器尚未实现"。
+
 ### spec_digest 为什么要自己拼 JSON
 
 它是历史证据的可比性锚点。Jackson 默认输出与 Python 有三处差异会改变字节：
@@ -71,14 +108,25 @@ src/main/resources/schema.sql     可重复执行的 DDL（无 Flyway）
 ```bash
 export ARGUS_CREDENTIAL_KEY=$(python3 -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())")
 
-mvn -q test                   # 36 个用例（H2 内存库）
+mvn -q test                   # 57 个用例（H2 内存库）
 mvn -q spring-boot:run        # 默认 :8090，数据落 ./data/argus-java
 
 # 接生产库：
 # ARGUS_DB_URL=jdbc:postgresql://host:5432/argus ARGUS_DB_USER=... ARGUS_DB_PASSWORD=...
 ```
 
-Bridge 只在需要访问 Langfuse 时才会被调用：**Bridge 没起，注册与凭据接口照常工作**。
+Bridge 只在需要访问 Langfuse 时才会被调用：**Bridge 没起，注册与凭据接口照常工作**；
+但创建 Launch 需要它提供数据集快照（没有真实 Langfuse 时可先起一个 mock）。
+
+```bash
+ARGUS_BUILD_ID=$(git rev-parse --short HEAD) mvn -q spring-boot:run
+
+# 冻结一次评测
+curl -X POST localhost:8090/api/v1/experiment-launches \
+  -H 'Content-Type: application/json' \
+  -d '{"agent_id":"jarvis","agent_version":"v1.0","dataset_name":"jarvis-smoke",
+       "environment":"poc","idempotency_key":"release-42"}'
+```
 
 验证链路：
 
@@ -99,6 +147,8 @@ curl -s localhost:8090/api/v1/bridge/connection
 | `ARGUS_CREDENTIAL_KEY` | 空 | base64 的 32 字节；为空时凭据接口返回 503 `CREDENTIAL_KEY_MISSING` |
 | `ARGUS_DB_URL` | H2 文件 | 生产填 `jdbc:postgresql://...` |
 | `ARGUS_DB_USER` / `ARGUS_DB_PASSWORD` | `sa` / 空 | 数据库账号 |
+| `ARGUS_BUILD_ID` | 空 | **创建 Launch 必填**；`dev`/`latest`/空值会被 409 拒绝 |
+| `ARGUS_RUNNER_VERSION` | `0.1.0-java` | 写入 Manifest 的 runner_version |
 
 ## 约定
 

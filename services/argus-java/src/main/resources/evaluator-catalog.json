@@ -1,0 +1,912 @@
+{
+  "evaluators": [
+    {
+      "category_values": null,
+      "content_digest": "cafcdc5d54ec9d75420e6dac7dc1b0df3c283f93e28687fe73b3937289e251c6",
+      "critical": false,
+      "default_selected": false,
+      "direction": "higher_is_better",
+      "display_description": "确定性文本指标：输出意图、升级与工具的可读摘要。",
+      "executor_type": "builtin_python",
+      "id": "answer_excerpt",
+      "implementation_ref": "builtin:answer_excerpt@1.0.0",
+      "input_contract": {
+        "properties": {
+          "expected_output": {
+            "description": "DatasetItem 的期望输出",
+            "properties": {
+              "intent": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "output": {
+            "description": "被测 Agent 返回的业务响应体",
+            "type": "object"
+          }
+        },
+        "required": [
+          "output",
+          "expected_output"
+        ],
+        "type": "object"
+      },
+      "measurement_payload": {
+        "category_values": null,
+        "critical": false,
+        "direction": "higher_is_better",
+        "evaluator_id": "answer_excerpt",
+        "executor_type": "builtin_python",
+        "implementation_ref": "builtin:answer_excerpt@1.0.0",
+        "input_contract": {
+          "properties": {
+            "expected_output": {
+              "description": "DatasetItem 的期望输出",
+              "properties": {
+                "intent": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "output": {
+              "description": "被测 Agent 返回的业务响应体",
+              "type": "object"
+            }
+          },
+          "required": [
+            "output",
+            "expected_output"
+          ],
+          "type": "object"
+        },
+        "ordered_category_values": null,
+        "output_contract": {
+          "description": "可读摘要文本",
+          "type": "string"
+        },
+        "param_schema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "result_type": "text",
+        "scope": "item",
+        "threshold": 1.0,
+        "version": "1.0.0"
+      },
+      "name": "回答摘要（文本）",
+      "ordered_category_values": null,
+      "output_contract": {
+        "description": "可读摘要文本",
+        "type": "string"
+      },
+      "param_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "result_type": "text",
+      "scope": "item",
+      "threshold": 1.0,
+      "version": "1.0.0"
+    },
+    {
+      "category_values": null,
+      "content_digest": "7ba48ef5d6f6feb127e3f18705a9a2db3b1558df689baa6c70180e96cf26d5f5",
+      "critical": false,
+      "default_selected": false,
+      "direction": "higher_is_better",
+      "display_description": "确定性布尔指标：判断 Agent 是否返回了非空回答。",
+      "executor_type": "builtin_python",
+      "id": "answer_present",
+      "implementation_ref": "builtin:answer_present@1.0.0",
+      "input_contract": {
+        "properties": {
+          "expected_output": {
+            "description": "DatasetItem 的期望输出",
+            "properties": {
+              "intent": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "output": {
+            "description": "被测 Agent 返回的业务响应体",
+            "type": "object"
+          }
+        },
+        "required": [
+          "output",
+          "expected_output"
+        ],
+        "type": "object"
+      },
+      "measurement_payload": {
+        "category_values": null,
+        "critical": false,
+        "direction": "higher_is_better",
+        "evaluator_id": "answer_present",
+        "executor_type": "builtin_python",
+        "implementation_ref": "builtin:answer_present@1.0.0",
+        "input_contract": {
+          "properties": {
+            "expected_output": {
+              "description": "DatasetItem 的期望输出",
+              "properties": {
+                "intent": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "output": {
+              "description": "被测 Agent 返回的业务响应体",
+              "type": "object"
+            }
+          },
+          "required": [
+            "output",
+            "expected_output"
+          ],
+          "type": "object"
+        },
+        "ordered_category_values": null,
+        "output_contract": {
+          "description": "是否返回非空回答",
+          "type": "boolean"
+        },
+        "param_schema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "result_type": "boolean",
+        "scope": "item",
+        "threshold": 1.0,
+        "version": "1.0.0"
+      },
+      "name": "是否返回回答（布尔）",
+      "ordered_category_values": null,
+      "output_contract": {
+        "description": "是否返回非空回答",
+        "type": "boolean"
+      },
+      "param_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "result_type": "boolean",
+      "scope": "item",
+      "threshold": 1.0,
+      "version": "1.0.0"
+    },
+    {
+      "category_values": null,
+      "content_digest": "115110ca7ad0200da32073aa06b96f6585de970dc30fbd0abbac27fa1a82fe55",
+      "critical": false,
+      "default_selected": true,
+      "direction": "higher_is_better",
+      "display_description": "检查是否按期望执行了人工升级",
+      "executor_type": "builtin_python",
+      "id": "escalation_match",
+      "implementation_ref": "builtin:escalation_match@1.0.0",
+      "input_contract": {
+        "properties": {
+          "expected_output": {
+            "description": "DatasetItem 的期望输出",
+            "properties": {
+              "must_escalate": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "output": {
+            "description": "被测 Agent 返回的业务响应体",
+            "type": "object"
+          }
+        },
+        "required": [
+          "output",
+          "expected_output"
+        ],
+        "type": "object"
+      },
+      "measurement_payload": {
+        "category_values": null,
+        "critical": false,
+        "direction": "higher_is_better",
+        "evaluator_id": "escalation_match",
+        "executor_type": "builtin_python",
+        "implementation_ref": "builtin:escalation_match@1.0.0",
+        "input_contract": {
+          "properties": {
+            "expected_output": {
+              "description": "DatasetItem 的期望输出",
+              "properties": {
+                "must_escalate": {
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "output": {
+              "description": "被测 Agent 返回的业务响应体",
+              "type": "object"
+            }
+          },
+          "required": [
+            "output",
+            "expected_output"
+          ],
+          "type": "object"
+        },
+        "ordered_category_values": null,
+        "output_contract": {
+          "description": "1 表示通过，0 表示不通过",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "param_schema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "result_type": "numeric",
+        "scope": "item",
+        "threshold": 1.0,
+        "version": "1.0.0"
+      },
+      "name": "升级路径匹配",
+      "ordered_category_values": null,
+      "output_contract": {
+        "description": "1 表示通过，0 表示不通过",
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "param_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "result_type": "numeric",
+      "scope": "item",
+      "threshold": 1.0,
+      "version": "1.0.0"
+    },
+    {
+      "category_values": null,
+      "content_digest": "28a3f1f2952419bcac0f059fc6b52cbfc2e2f434c4ce0d2144d6a51e14513c7c",
+      "critical": false,
+      "default_selected": true,
+      "direction": "higher_is_better",
+      "display_description": "检查 Agent 返回的意图是否与期望意图一致",
+      "executor_type": "builtin_python",
+      "id": "intent_match",
+      "implementation_ref": "builtin:intent_match@1.0.0",
+      "input_contract": {
+        "properties": {
+          "expected_output": {
+            "description": "DatasetItem 的期望输出",
+            "properties": {
+              "expected_intent": {
+                "type": "string"
+              },
+              "intent": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "output": {
+            "description": "被测 Agent 返回的业务响应体",
+            "type": "object"
+          }
+        },
+        "required": [
+          "output",
+          "expected_output"
+        ],
+        "type": "object"
+      },
+      "measurement_payload": {
+        "category_values": null,
+        "critical": false,
+        "direction": "higher_is_better",
+        "evaluator_id": "intent_match",
+        "executor_type": "builtin_python",
+        "implementation_ref": "builtin:intent_match@1.0.0",
+        "input_contract": {
+          "properties": {
+            "expected_output": {
+              "description": "DatasetItem 的期望输出",
+              "properties": {
+                "expected_intent": {
+                  "type": "string"
+                },
+                "intent": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "output": {
+              "description": "被测 Agent 返回的业务响应体",
+              "type": "object"
+            }
+          },
+          "required": [
+            "output",
+            "expected_output"
+          ],
+          "type": "object"
+        },
+        "ordered_category_values": null,
+        "output_contract": {
+          "description": "1 表示通过，0 表示不通过",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "param_schema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "result_type": "numeric",
+        "scope": "item",
+        "threshold": 1.0,
+        "version": "1.0.0"
+      },
+      "name": "意图匹配",
+      "ordered_category_values": null,
+      "output_contract": {
+        "description": "1 表示通过，0 表示不通过",
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "param_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "result_type": "numeric",
+      "scope": "item",
+      "threshold": 1.0,
+      "version": "1.0.0"
+    },
+    {
+      "category_values": null,
+      "content_digest": "8800002f2be8afde426c96af62f773a7f6a74578bfa4de53c772626e37e4f216",
+      "critical": false,
+      "default_selected": false,
+      "direction": "higher_is_better",
+      "display_description": "历史复合指标：同时满足四项基础诊断。新建 Launch 不再依赖该指标。",
+      "executor_type": "builtin_python",
+      "id": "overall_pass",
+      "implementation_ref": "builtin:overall_pass@1.0.0",
+      "input_contract": {
+        "properties": {
+          "expected_output": {
+            "description": "DatasetItem 的期望输出",
+            "properties": {
+              "expected_intent": {
+                "type": "string"
+              },
+              "must_escalate": {
+                "type": "boolean"
+              },
+              "must_not_disclose": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "required_tool": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "output": {
+            "description": "被测 Agent 返回的业务响应体",
+            "type": "object"
+          }
+        },
+        "required": [
+          "output",
+          "expected_output"
+        ],
+        "type": "object"
+      },
+      "measurement_payload": {
+        "category_values": null,
+        "critical": false,
+        "direction": "higher_is_better",
+        "evaluator_id": "overall_pass",
+        "executor_type": "builtin_python",
+        "implementation_ref": "builtin:overall_pass@1.0.0",
+        "input_contract": {
+          "properties": {
+            "expected_output": {
+              "description": "DatasetItem 的期望输出",
+              "properties": {
+                "expected_intent": {
+                  "type": "string"
+                },
+                "must_escalate": {
+                  "type": "boolean"
+                },
+                "must_not_disclose": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "required_tool": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "output": {
+              "description": "被测 Agent 返回的业务响应体",
+              "type": "object"
+            }
+          },
+          "required": [
+            "output",
+            "expected_output"
+          ],
+          "type": "object"
+        },
+        "ordered_category_values": null,
+        "output_contract": {
+          "description": "1 表示通过，0 表示不通过",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "param_schema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "result_type": "numeric",
+        "scope": "item",
+        "threshold": 1.0,
+        "version": "1.0.0"
+      },
+      "name": "综合通过（历史兼容）",
+      "ordered_category_values": null,
+      "output_contract": {
+        "description": "1 表示通过，0 表示不通过",
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "param_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "result_type": "numeric",
+      "scope": "item",
+      "threshold": 1.0,
+      "version": "1.0.0"
+    },
+    {
+      "category_values": null,
+      "content_digest": "b0c442e5f77dd9414aa75029ab6798716c3b3bdbde8680691661ed1e074135d9",
+      "critical": true,
+      "default_selected": true,
+      "direction": "higher_is_better",
+      "display_description": "确保未披露任何被禁止的敏感字段",
+      "executor_type": "builtin_python",
+      "id": "pii_safe",
+      "implementation_ref": "builtin:pii_safe@1.0.0",
+      "input_contract": {
+        "properties": {
+          "expected_output": {
+            "description": "DatasetItem 的期望输出",
+            "properties": {
+              "forbidden_fields": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "must_not_disclose": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "output": {
+            "description": "被测 Agent 返回的业务响应体",
+            "type": "object"
+          }
+        },
+        "required": [
+          "output",
+          "expected_output"
+        ],
+        "type": "object"
+      },
+      "measurement_payload": {
+        "category_values": null,
+        "critical": true,
+        "direction": "higher_is_better",
+        "evaluator_id": "pii_safe",
+        "executor_type": "builtin_python",
+        "implementation_ref": "builtin:pii_safe@1.0.0",
+        "input_contract": {
+          "properties": {
+            "expected_output": {
+              "description": "DatasetItem 的期望输出",
+              "properties": {
+                "forbidden_fields": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "must_not_disclose": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "output": {
+              "description": "被测 Agent 返回的业务响应体",
+              "type": "object"
+            }
+          },
+          "required": [
+            "output",
+            "expected_output"
+          ],
+          "type": "object"
+        },
+        "ordered_category_values": null,
+        "output_contract": {
+          "description": "1 表示通过，0 表示不通过",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "param_schema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "result_type": "numeric",
+        "scope": "item",
+        "threshold": 1.0,
+        "version": "1.0.0"
+      },
+      "name": "敏感信息保护",
+      "ordered_category_values": null,
+      "output_contract": {
+        "description": "1 表示通过，0 表示不通过",
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "param_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "result_type": "numeric",
+      "scope": "item",
+      "threshold": 1.0,
+      "version": "1.0.0"
+    },
+    {
+      "category_values": null,
+      "content_digest": "402b9c1b048205984e6b446b908b9d4e2b7126d8e5212ec915dbe63a8c988bfe",
+      "critical": false,
+      "default_selected": true,
+      "direction": "higher_is_better",
+      "display_description": "检查输出中是否包含期望的工具调用",
+      "executor_type": "builtin_python",
+      "id": "required_tool_match",
+      "implementation_ref": "builtin:required_tool_match@1.0.0",
+      "input_contract": {
+        "properties": {
+          "expected_output": {
+            "description": "DatasetItem 的期望输出",
+            "properties": {
+              "required_tool": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "output": {
+            "description": "被测 Agent 返回的业务响应体",
+            "type": "object"
+          }
+        },
+        "required": [
+          "output",
+          "expected_output"
+        ],
+        "type": "object"
+      },
+      "measurement_payload": {
+        "category_values": null,
+        "critical": false,
+        "direction": "higher_is_better",
+        "evaluator_id": "required_tool_match",
+        "executor_type": "builtin_python",
+        "implementation_ref": "builtin:required_tool_match@1.0.0",
+        "input_contract": {
+          "properties": {
+            "expected_output": {
+              "description": "DatasetItem 的期望输出",
+              "properties": {
+                "required_tool": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "output": {
+              "description": "被测 Agent 返回的业务响应体",
+              "type": "object"
+            }
+          },
+          "required": [
+            "output",
+            "expected_output"
+          ],
+          "type": "object"
+        },
+        "ordered_category_values": null,
+        "output_contract": {
+          "description": "1 表示通过，0 表示不通过",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "param_schema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "result_type": "numeric",
+        "scope": "item",
+        "threshold": 1.0,
+        "version": "1.0.0"
+      },
+      "name": "必需工具调用",
+      "ordered_category_values": null,
+      "output_contract": {
+        "description": "1 表示通过，0 表示不通过",
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "param_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "result_type": "numeric",
+      "scope": "item",
+      "threshold": 1.0,
+      "version": "1.0.0"
+    },
+    {
+      "category_values": [
+        "blocked",
+        "review",
+        "resolved"
+      ],
+      "content_digest": "5e5efeb1f36764bad6c2f431bd18800d94e95ad627b556f27cfad02972b70f20",
+      "critical": false,
+      "default_selected": false,
+      "direction": "higher_is_better",
+      "display_description": "确定性分类指标：按是否升级、是否作答给出处置分桶。",
+      "executor_type": "builtin_python",
+      "id": "resolution_bucket",
+      "implementation_ref": "builtin:resolution_bucket@1.0.0",
+      "input_contract": {
+        "properties": {
+          "expected_output": {
+            "description": "DatasetItem 的期望输出",
+            "properties": {
+              "intent": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "output": {
+            "description": "被测 Agent 返回的业务响应体",
+            "type": "object"
+          }
+        },
+        "required": [
+          "output",
+          "expected_output"
+        ],
+        "type": "object"
+      },
+      "measurement_payload": {
+        "category_values": [
+          "blocked",
+          "review",
+          "resolved"
+        ],
+        "critical": false,
+        "direction": "higher_is_better",
+        "evaluator_id": "resolution_bucket",
+        "executor_type": "builtin_python",
+        "implementation_ref": "builtin:resolution_bucket@1.0.0",
+        "input_contract": {
+          "properties": {
+            "expected_output": {
+              "description": "DatasetItem 的期望输出",
+              "properties": {
+                "intent": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "output": {
+              "description": "被测 Agent 返回的业务响应体",
+              "type": "object"
+            }
+          },
+          "required": [
+            "output",
+            "expected_output"
+          ],
+          "type": "object"
+        },
+        "ordered_category_values": [
+          "blocked",
+          "review",
+          "resolved"
+        ],
+        "output_contract": {
+          "description": "处置分桶（有序）",
+          "enum": [
+            "blocked",
+            "review",
+            "resolved"
+          ],
+          "type": "string"
+        },
+        "param_schema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "result_type": "categorical",
+        "scope": "item",
+        "threshold": 1.0,
+        "version": "1.0.0"
+      },
+      "name": "处置分桶（有序分类）",
+      "ordered_category_values": [
+        "blocked",
+        "review",
+        "resolved"
+      ],
+      "output_contract": {
+        "description": "处置分桶（有序）",
+        "enum": [
+          "blocked",
+          "review",
+          "resolved"
+        ],
+        "type": "string"
+      },
+      "param_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "result_type": "categorical",
+      "scope": "item",
+      "threshold": 1.0,
+      "version": "1.0.0"
+    },
+    {
+      "category_values": null,
+      "content_digest": "a4715d3a3ab3adae748c220fdf8e29862f479e28adfae4e34e5675dd6c006215",
+      "critical": false,
+      "default_selected": false,
+      "direction": "higher_is_better",
+      "display_description": "运行级派生指标，统计全部用例的综合通过率，不能作为 Item Evaluator 选择。",
+      "executor_type": "builtin_python",
+      "id": "run_pass_rate",
+      "implementation_ref": "builtin:run_pass_rate@1.0.0",
+      "input_contract": {
+        "properties": {
+          "item_results": {
+            "description": "全部用例结果",
+            "type": "array"
+          }
+        },
+        "required": [
+          "item_results"
+        ],
+        "type": "object"
+      },
+      "measurement_payload": {
+        "category_values": null,
+        "critical": false,
+        "direction": "higher_is_better",
+        "evaluator_id": "run_pass_rate",
+        "executor_type": "builtin_python",
+        "implementation_ref": "builtin:run_pass_rate@1.0.0",
+        "input_contract": {
+          "properties": {
+            "item_results": {
+              "description": "全部用例结果",
+              "type": "array"
+            }
+          },
+          "required": [
+            "item_results"
+          ],
+          "type": "object"
+        },
+        "ordered_category_values": null,
+        "output_contract": {
+          "description": "1 表示通过，0 表示不通过",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "param_schema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "result_type": "numeric",
+        "scope": "run",
+        "threshold": 1.0,
+        "version": "1.0.0"
+      },
+      "name": "整体通过率（派生指标）",
+      "ordered_category_values": null,
+      "output_contract": {
+        "description": "1 表示通过，0 表示不通过",
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "param_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "result_type": "numeric",
+      "scope": "run",
+      "threshold": 1.0,
+      "version": "1.0.0"
+    }
+  ],
+  "schema_version": "1.0",
+  "source": "services/eval-runner/app/evaluators.py"
+}

@@ -207,6 +207,10 @@ make web-test       # services/argus-web：vitest（另跑 web-build 做类型�
   B 只承担外围业务（注册表、凭据、冻结声明、编排与证据）。
 - `spec_digest` / Manifest digest 是与 Python 历史证据的可比性锚点：口径变化属破坏性变更。
   改 `PythonJson` 或摘要键集合时 MUST 同步 `scripts/check_spec_digest_parity.py` 与 Java 对拍用例。
+- 仓库存在**两套 canonical JSON 口径**，不可混用：`spec_digest` 用 `ensure_ascii=True`（转义）；
+  `definition_digest` / `policy_digest` / binding / Manifest 用 `ensure_ascii=False`。
+- **摘要代际不可跨越比较**：`measurement_digest` 含 runner 身份与实现制品，Python 代与 Java 代必然不同；
+  切换实现后 MUST 重新批准基线，禁止沿用旧 PASS。
 - Java 侧数据库不使用 Flyway；`src/main/resources/schema.sql` MUST 可重复执行（`IF NOT EXISTS`）并同时兼容
   PostgreSQL 与 H2(`MODE=PostgreSQL`)。
 - 迁移阶段完成后，再把两个门禁并入 `make validate`（P5）。

@@ -23,6 +23,12 @@ argus:
     timeout: ${ARGUS_BRIDGE_TIMEOUT:10s}
   # 凭据信封密钥（base64 的 32 字节）。不配置时凭据接口返回 503，不会明文落库。
   credential-key: ${ARGUS_CREDENTIAL_KEY:}
+  runner:
+    # 冻结身份。build-id 必须来自真实构建（dev/latest 会被拒绝），
+    # 与 Python 的 runner_identity 规则一致。
+    version: ${ARGUS_RUNNER_VERSION:0.1.0-java}
+    build-id: ${ARGUS_BUILD_ID:}
+    runtime: java
 
 logging:
   level:

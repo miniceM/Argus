@@ -1,0 +1,111 @@
+package com.argus.launch;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+/** Launch 持久化。冻结后只读：不提供 update，任何变化都必须是新的 Launch。 */
+@Repository
+public class LaunchRepository {
+
+    public record LaunchRow(
+            String id,
+            String name,
+            String status,
+            String qualityConclusion,
+            String agentId,
+            String agentVersion,
+            String agentVersionId,
+            String datasetName,
+            String datasetVersion,
+            String datasetId,
+            String snapshotDigest,
+            String environment,
+            String manifestJson,
+            String manifestDigest,
+            String measurementDigest,
+            String qualityPolicyDigest,
+            String aggregationDigest,
+            String idempotencyKey,
+            OffsetDateTime createdAt) {
+    }
+
+    private final JdbcTemplate jdbc;
+
+    public LaunchRepository(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public void insert(LaunchRow row) {
+        jdbc.update(
+                """
+                INSERT INTO experiment_launches
+                  (id, name, status, quality_conclusion, agent_id, agent_version, agent_version_id,
+                   dataset_name, dataset_version, dataset_id, snapshot_digest, environment,
+                   manifest_json, manifest_digest, measurement_digest, quality_policy_digest,
+                   aggregation_digest, idempotency_key, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                row.id(),
+                row.name(),
+                row.status(),
+                row.qualityConclusion(),
+                row.agentId(),
+                row.agentVersion(),
+                row.agentVersionId(),
+                row.datasetName(),
+                row.datasetVersion(),
+                row.datasetId(),
+                row.snapshotDigest(),
+                row.environment(),
+                row.manifestJson(),
+                row.manifestDigest(),
+                row.measurementDigest(),
+                row.qualityPolicyDigest(),
+                row.aggregationDigest(),
+                row.idempotencyKey(),
+                row.createdAt());
+    }
+
+    public Optional<LaunchRow> findById(String id) {
+        return jdbc.query("SELECT * FROM experiment_launches WHERE id = ?", this::map, id).stream().findFirst();
+    }
+
+    public Optional<LaunchRow> findByIdempotencyKey(String key) {
+        return jdbc
+                .query("SELECT * FROM experiment_launches WHERE idempotency_key = ?", this::map, key)
+                .stream()
+                .findFirst();
+    }
+
+    public List<LaunchRow> findAll() {
+        return jdbc.query("SELECT * FROM experiment_launches ORDER BY created_at DESC", this::map);
+    }
+
+    private LaunchRow map(ResultSet rs, int rowNum) throws SQLException {
+        return new LaunchRow(
+                rs.getString("id"),
+                rs.getString("name"),
+                rs.getString("status"),
+                rs.getString("quality_conclusion"),
+                rs.getString("agent_id"),
+                rs.getString("agent_version"),
+                rs.getString("agent_version_id"),
+                rs.getString("dataset_name"),
+                rs.getString("dataset_version"),
+                rs.getString("dataset_id"),
+                rs.getString("snapshot_digest"),
+                rs.getString("environment"),
+                rs.getString("manifest_json"),
+                rs.getString("manifest_digest"),
+                rs.getString("measurement_digest"),
+                rs.getString("quality_policy_digest"),
+                rs.getString("aggregation_digest"),
+                rs.getString("idempotency_key"),
+                rs.getObject("created_at", OffsetDateTime.class));
+    }
+}

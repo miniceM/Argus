@@ -34,16 +34,42 @@ public final class PythonJson {
     private PythonJson() {
     }
 
-    /** 规范化 JSON 文本。 */
+    /** 规范化 JSON 文本（非 ASCII 转义），与 {@code json.dumps(sort_keys, 紧凑)} 一致。 */
     public static String canonical(Object value) {
         StringBuilder out = new StringBuilder();
-        write(value, out);
+        write(value, out, true);
         return out.toString();
     }
 
-    /** 规范化 JSON 文本的 SHA-256（小写十六进制），与 Python {@code compute_payload_digest} 一致。 */
+    /**
+     * 规范化 JSON 文本（非 ASCII 原样保留）。
+     *
+     * <p>仓库里存在两套摘要口径，不能混用：
+     * <ul>
+     *   <li>{@code registry.compute_spec_digest} → {@code ensure_ascii=True}（转义）；</li>
+     *   <li>{@code evaluator_binding.canonical_digest} / {@code quality_policy} → {@code ensure_ascii=False}。</li>
+     * </ul>
+     * 用错任何一个，摘要都会"稳定地错误"。
+     */
+    public static String canonicalRaw(Object value) {
+        StringBuilder out = new StringBuilder();
+        write(value, out, false);
+        return out.toString();
+    }
+
+    /** 规范化 JSON 文本的 SHA-256（小写十六进制），与 {@code compute_payload_digest} 一致。 */
     public static String sha256Hex(Object value) {
         return sha256Hex(canonical(value));
+    }
+
+    /** 非转义口径的 SHA-256（裸十六进制）。 */
+    public static String sha256HexRaw(Object value) {
+        return sha256Hex(canonicalRaw(value));
+    }
+
+    /** {@code sha256:<hex>} 前缀形式，对应 {@code evaluator_binding.canonical_digest}。 */
+    public static String digestRaw(Object value) {
+        return "sha256:" + sha256Hex(canonicalRaw(value));
     }
 
     public static String sha256Hex(String text) {
@@ -55,27 +81,27 @@ public final class PythonJson {
         }
     }
 
-    private static void write(Object value, StringBuilder out) {
+    private static void write(Object value, StringBuilder out, boolean asciiOnly) {
         if (value == null) {
             out.append("null");
         } else if (value instanceof String text) {
-            writeString(text, out);
+            writeString(text, out, asciiOnly);
         } else if (value instanceof Boolean flag) {
             out.append(flag ? "true" : "false");
         } else if (value instanceof Number number) {
             out.append(number(number));
         } else if (value instanceof Map<?, ?> map) {
-            writeObject(map, out);
+            writeObject(map, out, asciiOnly);
         } else if (value instanceof Iterable<?> items) {
-            writeArray(items, out);
+            writeArray(items, out, asciiOnly);
         } else if (value instanceof Object[] items) {
-            writeArray(List.of(items), out);
+            writeArray(List.of(items), out, asciiOnly);
         } else {
             throw new IllegalArgumentException("不支持的摘要节点类型: " + value.getClass().getName());
         }
     }
 
-    private static void writeObject(Map<?, ?> map, StringBuilder out) {
+    private static void writeObject(Map<?, ?> map, StringBuilder out, boolean asciiOnly) {
         List<String> keys = new ArrayList<>(map.size());
         for (Object key : map.keySet()) {
             if (!(key instanceof String text)) {
@@ -89,14 +115,14 @@ public final class PythonJson {
             if (i > 0) {
                 out.append(',');
             }
-            writeString(keys.get(i), out);
+            writeString(keys.get(i), out, asciiOnly);
             out.append(':');
-            write(map.get(keys.get(i)), out);
+            write(map.get(keys.get(i)), out, asciiOnly);
         }
         out.append('}');
     }
 
-    private static void writeArray(Iterable<?> items, StringBuilder out) {
+    private static void writeArray(Iterable<?> items, StringBuilder out, boolean asciiOnly) {
         out.append('[');
         boolean first = true;
         for (Object item : items) {
@@ -104,12 +130,12 @@ public final class PythonJson {
                 out.append(',');
             }
             first = false;
-            write(item, out);
+            write(item, out, asciiOnly);
         }
         out.append(']');
     }
 
-    private static void writeString(String text, StringBuilder out) {
+    private static void writeString(String text, StringBuilder out, boolean asciiOnly) {
         out.append('"');
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
@@ -122,7 +148,7 @@ public final class PythonJson {
                 case '\f' -> out.append("\\f");
                 case '\r' -> out.append("\\r");
                 default -> {
-                    if (c < 0x20 || c > 0x7e) {
+                    if (c < 0x20 || (asciiOnly && c > 0x7e)) {
                         out.append(String.format("\\u%04x", (int) c));
                     } else {
                         out.append(c);

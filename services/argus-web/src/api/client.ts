@@ -10,7 +10,10 @@ import type {
   CredentialList,
   CredentialView,
   DatasetSnapshot,
+  EvaluatorCatalog,
   JavaHealth,
+  LaunchList,
+  LaunchView,
   ObservationList,
 } from "./types";
 
@@ -95,6 +98,12 @@ export const api = {
   createVersion: (agentId: string, body: Record<string, unknown>) =>
     json<AgentVersionView>("/api/v1/agents/" + encode(agentId) + "/versions", "POST", body),
   version: (versionId: string) => request<AgentVersionView>("/api/v1/agent-versions/" + encode(versionId)),
+
+  evaluators: () => request<EvaluatorCatalog>("/api/v1/evaluators"),
+  launches: () => request<LaunchList>("/api/v1/experiment-launches"),
+  launch: (id: string) => request<LaunchView>("/api/v1/experiment-launches/" + encode(id)),
+  createLaunch: (body: Record<string, unknown>) =>
+    json<LaunchView>("/api/v1/experiment-launches", "POST", body),
 };
 
 export function describeError(error: unknown): string {

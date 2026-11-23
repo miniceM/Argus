@@ -41,3 +41,30 @@ CREATE TABLE IF NOT EXISTS credentials (
 );
 
 CREATE INDEX IF NOT EXISTS idx_credentials_status ON credentials (status);
+
+-- 冻结的评测任务。manifest_json 是权威内容；摘要列只是便于检索与比较的投影，
+-- 任何列与 manifest 不一致时以 manifest 为准（并用 manifest_digest 校验）。
+CREATE TABLE IF NOT EXISTS experiment_launches (
+    id                    VARCHAR(36)  PRIMARY KEY,
+    name                  VARCHAR(200) NOT NULL,
+    status                VARCHAR(32)  NOT NULL,
+    quality_conclusion    VARCHAR(32)  NOT NULL,
+    agent_id              VARCHAR(64)  NOT NULL,
+    agent_version         VARCHAR(64)  NOT NULL,
+    agent_version_id      VARCHAR(36)  NOT NULL,
+    dataset_name          VARCHAR(200) NOT NULL,
+    dataset_version       VARCHAR(64)  NOT NULL,
+    dataset_id            VARCHAR(200) NOT NULL,
+    snapshot_digest       VARCHAR(64)  NOT NULL,
+    environment           VARCHAR(64)  NOT NULL,
+    manifest_json         VARCHAR(10000000) NOT NULL,
+    manifest_digest       VARCHAR(80)  NOT NULL,
+    measurement_digest    VARCHAR(80)  NOT NULL,
+    quality_policy_digest VARCHAR(80)  NOT NULL,
+    aggregation_digest    VARCHAR(80)  NOT NULL,
+    idempotency_key       VARCHAR(200),
+    created_at            TIMESTAMP(6) WITH TIME ZONE NOT NULL,
+    CONSTRAINT uq_launch_idempotency UNIQUE (idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_launches_agent ON experiment_launches (agent_id, agent_version);

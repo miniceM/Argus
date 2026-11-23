@@ -112,3 +112,48 @@ export interface AgentVersionList {
   count: number;
   versions: AgentVersionView[];
 }
+
+export interface EvaluatorSummary {
+  id: string;
+  name: string;
+  version: string;
+  result_type: string;
+  scope: string;
+  threshold: number;
+  direction: string;
+  critical: boolean;
+  default_selected: boolean;
+  definition_digest: string;
+  description: string;
+}
+
+export interface EvaluatorCatalog {
+  count: number;
+  catalog_source: string;
+  evaluators: EvaluatorSummary[];
+}
+
+export interface LaunchView {
+  id: string;
+  name: string;
+  status: string;
+  quality_conclusion: string;
+  agent_id: string;
+  agent_version: string;
+  dataset_name: string;
+  dataset_version: string;
+  dataset_id: string;
+  snapshot_digest: string;
+  environment: string;
+  manifest_digest: string;
+  measurement_digest: string;
+  quality_policy_digest: string;
+  aggregation_digest: string;
+  created_at: string;
+  manifest?: Record<string, unknown> | null;
+}
+
+export interface LaunchList {
+  count: number;
+  launches: LaunchView[];
+}

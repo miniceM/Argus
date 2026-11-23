@@ -1,6 +1,6 @@
 # Argus 重构路线图：Python 侧缩为 Langfuse 桥接，Java 侧承接控制面
 
-> 状态：P0、P1、P2-a 已落地；P2-b 待开工（2026-11-23）
+> 状态：P0、P1、P2-a、P2-b 已落地；执行器迁移属 P3（2026-11-23）
 > 依据：`docs/product-boundaries.md`、`AGENTS.md` §2、`docs/usage-guide.md`
 
 ---
@@ -101,29 +101,61 @@ Langfuse
 - 冒烟：jarvis v1.0 的 `spec_digest` 与 Python 对同一 payload 的结果完全相同
   （`0f77eec5…35cbb`）；Bridge 未启动时注册/凭据接口照常工作，证明无隐性耦合。
 
-**未完成（P2-b 的前置）**
+**后续（已在 P2-b 完成）**
 
-- Launch 冻结（Manifest 三契约 digest）需要移植 Evaluator 绑定与 QualityPolicy；
-  它们目前只在 Python 侧，属"测量语义"，不能凭印象重写。
+- Launch 冻结所需的测量语义已通过 `evaluator-catalog.json` 从 Python 导出并在 B 实现，
+  启动时重算摘要校验；详见 P2-b。
 
 ---
 
-### P2-b · Launch 冻结（四维 Manifest）—— 待开工
+### P2-b · Launch 冻结（四维 Manifest）—— ✅ 已交付（2026-11-23）
 
 **范围**
 
-- Launch 创建：四维冻结、Idempotency-Key、Manifest 生成。
-- 冻结内容：Dataset Snapshot（经 A）+ AgentVersion（B）+ Evaluators + QualityPolicy + Runner 身份。
+- `POST /api/v1/experiment-launches`：Dataset 快照（经 A）+ AgentVersion（B）+ Evaluators
+  + QualityPolicy + Runner 身份 → 不可变 Manifest；`idempotency_key` 保证重试不产生第二个 Launch。
+- `GET /api/v1/experiment-launches[/{id}]`：列表 / 详情（详情返回完整 Manifest 与三维摘要）。
+- `GET /api/v1/evaluators`：冻结目录（9 个内置指标，含 `definition_digest`）。
+- Vue「评测任务」页：选择 Agent/版本/数据集/指标 → 冻结 → 查看三维摘要与 Manifest。
+
+**测量语义的归属（2026-11-23 决策）**
+
+- 测量语义（Evaluator 定义、QualityPolicy 规则）属于业务，实现在 B，**不进 A**。
+  A 只提供"Langfuse 里的数据集/评分是什么"这类只读事实。
+- `evaluator-catalog.json` 由 `scripts/export_measurement_fixtures.py` 从真实 Python 模块导出；
+  Java 启动时**重算每个 content_digest** 并与目录比对，漂移即启动失败。
+
+**已交付的验收证据**
+
+- `definition_digest` / `policy_digest` 与 Python **逐字节一致**（5 个对拍用例，
+  含中文描述的 `ensure_ascii=False` 口径）。
+- 冒烟（mock 桥接）：9 个指标、4 个默认选中；三维摘要生成；幂等重放返回同一 id；
+  `ARGUS_BUILD_ID=latest` 时 409 `RUNNER_IDENTITY_UNAVAILABLE`。
+- `mvn test` 57 passed（含 Launch 冻结 6 个用例）。
+
+**尚未完成**
+
+- **执行器未迁移**：绑定标记为 `FROZEN_SEMANTICS_PENDING_EXECUTOR`、`release_eligible=false`，
+  原因 `EXECUTOR_NOT_IMPLEMENTED`。没有执行器就不能把这类 Launch 当发布证据。
+
+#### 摘要代际：迁移期最重要的一条
+
+| 摘要 | 与 Python 一致？ | 原因 |
+|---|---|---|
+| `definition_digest` | ✅ 一致 | 纯测量语义，已对拍 |
+| `policy_digest` | ✅ 一致 | 纯判定语义，已对拍 |
+| `binding_digest` / `measurement_digest` / Manifest | ❌ 必然不同 | 含 `runner` 身份与 `implementation_artifact` |
+
+这不是 bug。`measurement` 的定义本身就包含"由哪个 Runner、哪份实现测得"，
+换了语言就是一个新的测量代际。**结论：Python 代与 Java 代的结论不可直接比较**，
+切换时必须重新批准基线，而不是沿用旧 PASS。
 
 **关键约束**
 
-- Manifest 结构必须与现有 JSON **逐字节可解释**：字段名、排序、digest 算法（`sort_keys` + 紧凑分隔符）完全一致。
-- **不引入 Flyway**（2026-11-23 决策）：项目未投产，测试环境可直接全量重建 schema 并对齐。
-  代价是历史数据不迁移、演示数据需重新 bootstrap，验收时按"全新库"跑一遍。
-- **对拍期而非影子双写**：用同一批输入分别调用 Python 与 Java，比较生成的 Manifest digest；
-  只在测试库比较，不做生产双写（双写必然漂移且无法判定权威）。
-
-**退出条件**：全量切换后，`tests/` 中与 Manifest/Snapshot 相关的契约用例在 Java 侧等价通过。
+- Manifest 结构必须与现有 JSON **逐键可解释**（字段名与嵌套形状一致），否则读者会误读。
+- **不引入 Flyway**（2026-11-23 决策）：`schema.sql` 全部 `IF NOT EXISTS`，测试环境可全量重建。
+- 环境必须三方一致：AgentVersion.environment == Launch.environment == Langfuse tracing environment；
+  不一致直接 400，不做"自动纠正"。
 
 ---
 

@@ -1,0 +1,404 @@
+package com.argus.launch;
+
+import com.argus.bridge.LangfuseBridgeClient;
+import com.argus.bridge.model.DatasetSnapshot;
+import com.argus.bridge.model.LangfuseCredentials;
+import com.argus.canonical.PythonJson;
+import com.argus.common.ApiException;
+import com.argus.evaluation.EvaluatorBinding;
+import com.argus.evaluation.EvaluatorCatalog;
+import com.argus.evaluation.EvaluatorDefinition;
+import com.argus.evaluation.QualityPolicy;
+import com.argus.evaluation.QualityRule;
+import com.argus.launch.model.CreateLaunchRequest;
+import com.argus.launch.model.LaunchView;
+import com.argus.registry.AgentRepository;
+import com.argus.registry.AgentVersionRepository;
+import com.argus.runtime.RunnerIdentity;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+
+/**
+ * Launch 冻结。
+ *
+ * <p>这个类的唯一职责：把"这次要测什么、按什么判、怎么比"固定下来，写成一个不可变 Manifest。
+ * 它不执行、不评分、不判 PASS/FAIL —— 那些属于后续阶段。
+ *
+ * <p>冻结的输入全部来自有身份的来源：
+ * <ul>
+ *   <li>数据集 → A 模块从 Langfuse 读取，返回带 `snapshot_digest` 的快照；</li>
+ *   <li>Agent 版本 → B 的 Registry，带 `spec_digest`；</li>
+ *   <li>评测指标 → 冻结目录（Python 导出的测量语义）；</li>
+ *   <li>Runner → 进程身份，`dev`/`latest` 直接拒绝。</li>
+ * </ul>
+ */
+@Service
+public class LaunchService {
+
+    private static final String STATUS_FROZEN = "FROZEN";
+    private static final String CONCLUSION_UNKNOWN = "unknown";
+
+    private final AgentRepository agentRepository;
+    private final AgentVersionRepository versionRepository;
+    private final EvaluatorCatalog catalog;
+    private final RunnerIdentity runner;
+    private final LangfuseBridgeClient bridge;
+    private final LaunchRepository repository;
+    private final ObjectMapper mapper;
+
+    public LaunchService(
+            AgentRepository agentRepository,
+            AgentVersionRepository versionRepository,
+            EvaluatorCatalog catalog,
+            RunnerIdentity runner,
+            LangfuseBridgeClient bridge,
+            LaunchRepository repository,
+            ObjectMapper mapper) {
+        this.agentRepository = agentRepository;
+        this.versionRepository = versionRepository;
+        this.catalog = catalog;
+        this.runner = runner;
+        this.bridge = bridge;
+        this.repository = repository;
+        this.mapper = mapper;
+    }
+
+    public LaunchView create(CreateLaunchRequest request, LangfuseCredentials credentials) {
+        String agentId = requireText(request.agentId(), "agent_id");
+        String agentVersion = requireText(request.agentVersion(), "agent_version");
+        String datasetName = requireText(request.datasetName(), "dataset_name");
+
+        if (request.idempotencyKey() != null && !request.idempotencyKey().isBlank()) {
+            var existing = repository.findByIdempotencyKey(request.idempotencyKey().strip());
+            if (existing.isPresent()) {
+                return toView(existing.get(), true);
+            }
+        }
+
+        // 身份检查放在最前：身份不可用是环境问题，不该等到查完 Agent 才暴露，
+        // 也不该因为"Agent 恰好不存在"而给出误导性的 404。
+        Map<String, Object> runnerPayload = runner.requireReliable();
+
+        AgentRepository.AgentRow agent = agentRepository
+                .findById(agentId)
+                .orElseThrow(() -> ApiException.notFound("AGENT_NOT_FOUND", "Agent 不存在: " + agentId));
+        if (!"active".equals(agent.status())) {
+            throw ApiException.conflict("AGENT_DISABLED", "Agent 当前不可发起评测: " + agent.status());
+        }
+        AgentVersionRepository.VersionRow version = versionRepository
+                .findByAgentAndVersion(agentId, agentVersion)
+                .orElseThrow(() -> ApiException.notFound(
+                        "AGENT_VERSION_NOT_FOUND", "版本不存在: " + agentId + ":" + agentVersion));
+
+        Map<String, Object> spec = readSpec(version.specJson());
+        String environment = resolveEnvironment(request.environment(), spec);
+
+        DatasetSnapshot snapshot = bridge.dataset(datasetName, blankToNull(request.datasetVersion()), credentials);
+
+        List<EvaluatorDefinition> selected = selectEvaluators(request.evaluatorIds());
+        List<EvaluatorBinding> bindings =
+                selected.stream().map(definition -> EvaluatorBinding.freeze(definition, runnerPayload)).toList();
+
+        QualityPolicy policy = buildPolicy(request.qualityPolicy(), bindings);
+        int maxConcurrency = resolveConcurrency(request.maxConcurrency(), spec);
+
+        Map<String, Object> manifest = ManifestBuilder.build(
+                snapshot,
+                agentBlock(agentId, version, spec, environment),
+                bindings,
+                policy,
+                runnerPayload,
+                langfuseConnection(credentials),
+                environment,
+                executionPolicy(spec, maxConcurrency));
+
+        String manifestJson = writeJson(manifest);
+        String manifestDigest = PythonJson.digestRaw(manifest);
+        Map<String, Object> contractDigests = asMap(manifest.get("contract_digests"));
+
+        String id = UUID.randomUUID().toString();
+        String name = blankToNull(request.name()) == null
+                ? agentId + "-" + agentVersion + "-" + datasetName
+                : request.name().strip();
+
+        LaunchRepository.LaunchRow row = new LaunchRepository.LaunchRow(
+                id,
+                name,
+                STATUS_FROZEN,
+                CONCLUSION_UNKNOWN,
+                agentId,
+                agentVersion,
+                version.id(),
+                datasetName,
+                snapshot.datasetVersion(),
+                snapshot.datasetId(),
+                snapshot.snapshotDigest(),
+                environment,
+                manifestJson,
+                manifestDigest,
+                String.valueOf(asMap(contractDigests.get("measurement")).get("digest")),
+                String.valueOf(asMap(contractDigests.get("quality_policy")).get("digest")),
+                String.valueOf(asMap(contractDigests.get("aggregation_comparison")).get("digest")),
+                blankToNull(request.idempotencyKey()),
+                OffsetDateTime.now(ZoneOffset.UTC));
+
+        try {
+            repository.insert(row);
+        } catch (DuplicateKeyException race) {
+            // 并发同 idempotency_key：以先写入者为准，保证"重试不会产生第二个 Launch"。
+            return repository
+                    .findByIdempotencyKey(row.idempotencyKey())
+                    .map(existing -> toView(existing, true))
+                    .orElseThrow(() -> ApiException.conflict("LAUNCH_CONFLICT", "并发创建冲突，请重试"));
+        }
+        return toView(row, true);
+    }
+
+    public List<LaunchView> list() {
+        return repository.findAll().stream().map(row -> toView(row, false)).toList();
+    }
+
+    public LaunchView get(String id) {
+        return repository
+                .findById(id)
+                .map(row -> toView(row, true))
+                .orElseThrow(() -> ApiException.notFound("LAUNCH_NOT_FOUND", "Launch 不存在: " + id));
+    }
+
+    // ---- 组装 ----
+
+    private List<EvaluatorDefinition> selectEvaluators(List<String> evaluatorIds) {
+        if (evaluatorIds == null || evaluatorIds.isEmpty()) {
+            return catalog.defaultSelected();
+        }
+        List<EvaluatorDefinition> selected = new ArrayList<>();
+        for (String raw : evaluatorIds) {
+            String id = requireText(raw, "evaluator_ids[]");
+            String[] parts = id.split("@", 2);
+            selected.add(catalog
+                    .find(parts[0], parts.length > 1 ? parts[1] : null)
+                    .orElseThrow(() -> ApiException.badRequest(
+                            "EVALUATOR_UNKNOWN", "未知的评测指标: " + id + "（可用值见 /api/v1/evaluators）")));
+        }
+        return selected;
+    }
+
+    private QualityPolicy buildPolicy(
+            CreateLaunchRequest.QualityPolicyRequest requested, List<EvaluatorBinding> bindings) {
+        if (requested == null || requested.rules() == null || requested.rules().isEmpty()) {
+            return QualityPolicy.defaultPolicy(bindings);
+        }
+        Map<String, EvaluatorBinding> byId = new LinkedHashMap<>();
+        bindings.forEach(binding -> byId.put(binding.evaluatorId(), binding));
+
+        List<QualityRule> rules = new ArrayList<>();
+        for (CreateLaunchRequest.QualityRuleRequest rule : requested.rules()) {
+            String evaluatorId = requireText(rule.evaluatorId(), "quality_policy.rules[].evaluator_id");
+            EvaluatorBinding binding = byId.get(evaluatorId);
+            if (binding == null) {
+                throw ApiException.badRequest(
+                        "QUALITY_POLICY_EVALUATOR_UNKNOWN",
+                        "规则引用了本次未选择的评测指标 '" + evaluatorId + "'");
+            }
+            rules.add(new QualityRule(
+                    evaluatorId,
+                    blankToNull(rule.operator()),
+                    rule.threshold(),
+                    rule.expectedValue(),
+                    blankToNull(rule.resultType()) == null ? binding.resultType() : rule.resultType(),
+                    rule.required() == null || rule.required(),
+                    rule.critical() != null && rule.critical(),
+                    QualityPolicy.UNKNOWN_HANDLING_BLOCKS_RELEASE,
+                    blankToNull(rule.note())));
+        }
+        return QualityPolicy.freeze(
+                blankToNull(requested.policyId()) == null ? "launch-policy" : requested.policyId(),
+                blankToNull(requested.version()) == null ? QualityPolicy.SCHEMA_VERSION : requested.version(),
+                rules,
+                bindings,
+                blankToNull(requested.description()));
+    }
+
+    private Map<String, Object> agentBlock(
+            String agentId, AgentVersionRepository.VersionRow version, Map<String, Object> spec, String environment) {
+        Map<String, Object> agent = new LinkedHashMap<>();
+        agent.put("agent_id", agentId);
+        agent.put("version", version.version());
+        agent.put("agent_version_id", version.id());
+        agent.put("endpoint", version.endpoint());
+        agent.put("protocol", spec.get("protocol"));
+        agent.put("method", spec.get("method"));
+        agent.put("request_mapping", spec.getOrDefault("request_mapping", Map.of()));
+        agent.put("usage_cost_mapping", spec.get("usage_cost_mapping"));
+        agent.put("credential_ref", spec.get("credential_ref"));
+        agent.put("credential_id", spec.get("credential_id"));
+        putIfPresent(agent, "http_auth", spec.get("http_auth"));
+        putIfPresent(agent, "http_headers", spec.get("http_headers"));
+        putIfPresent(agent, "response_mapping", spec.get("response_mapping"));
+        agent.put("spec_digest", version.specDigest());
+        agent.put("artifact_ref", spec.get("artifact_ref"));
+        agent.put("is_idempotent", spec.getOrDefault("is_idempotent", false));
+        agent.put("environment", environment);
+        return agent;
+    }
+
+    private Map<String, Object> executionPolicy(Map<String, Object> spec, int maxConcurrency) {
+        Map<String, Object> policy = new LinkedHashMap<>();
+        policy.put("max_concurrency", maxConcurrency);
+        policy.put("timeout_seconds", spec.get("timeout_seconds"));
+        policy.put("max_retries", spec.get("max_retries"));
+        policy.put("rate_limit_per_minute", spec.get("rate_limit_per_minute"));
+        return policy;
+    }
+
+    /**
+     * 记录本次访问 Langfuse 的"来源"，但**不落任何密钥**。
+     * 请求头带凭据时标记 REQUEST_SCOPED，否则是 A 的环境配置。
+     */
+    private Map<String, Object> langfuseConnection(LangfuseCredentials credentials) {
+        Map<String, Object> connection = new LinkedHashMap<>();
+        if (credentials == null) {
+            connection.put("source", "GLOBAL_ENV");
+            connection.put("base_url", null);
+            connection.put("project_id", null);
+        } else {
+            connection.put("source", "REQUEST_SCOPED");
+            connection.put("base_url", credentials.baseUrl());
+            connection.put("project_id", credentials.projectId());
+        }
+        connection.put("credential_id", null);
+        connection.put("credential_version", null);
+        return connection;
+    }
+
+    private String resolveEnvironment(String requested, Map<String, Object> spec) {
+        String versionEnv = blankToNull((String) spec.get("environment"));
+        String env = blankToNull(requested) == null ? versionEnv : requested.strip();
+        if (env == null) {
+            throw ApiException.badRequest(
+                    "ENVIRONMENT_REQUIRED", "必须声明 environment（或给 AgentVersion 固定环境）");
+        }
+        if (versionEnv != null && !versionEnv.equals(env)) {
+            throw ApiException.badRequest(
+                    "ENVIRONMENT_MISMATCH",
+                    "Launch 环境 '" + env + "' 与 AgentVersion 冻结环境 '" + versionEnv + "' 不一致");
+        }
+        return env;
+    }
+
+    private int resolveConcurrency(Integer requested, Map<String, Object> spec) {
+        int limit = spec.get("max_concurrency") instanceof Number number ? number.intValue() : 4;
+        if (requested == null) {
+            return limit;
+        }
+        if (requested > limit) {
+            throw ApiException.badRequest(
+                    "CONCURRENCY_EXCEEDS_VERSION_LIMIT",
+                    "请求并发 " + requested + " 超过 AgentVersion 上限 " + limit);
+        }
+        return requested;
+    }
+
+    private LaunchView toView(LaunchRepository.LaunchRow row, boolean withManifest) {
+        LaunchView view = new LaunchView(
+                row.id(),
+                row.name(),
+                row.status(),
+                row.qualityConclusion(),
+                row.agentId(),
+                row.agentVersion(),
+                row.datasetName(),
+                row.datasetVersion(),
+                row.datasetId(),
+                row.snapshotDigest(),
+                row.environment(),
+                row.manifestDigest(),
+                row.measurementDigest(),
+                row.qualityPolicyDigest(),
+                row.aggregationDigest(),
+                row.createdAt(),
+                null);
+        if (!withManifest) {
+            return view;
+        }
+        return new LaunchView(
+                view.id(),
+                view.name(),
+                view.status(),
+                view.qualityConclusion(),
+                view.agentId(),
+                view.agentVersion(),
+                view.datasetName(),
+                view.datasetVersion(),
+                view.datasetId(),
+                view.snapshotDigest(),
+                view.environment(),
+                view.manifestDigest(),
+                view.measurementDigest(),
+                view.qualityPolicyDigest(),
+                view.aggregationDigest(),
+                view.createdAt(),
+                readManifest(row.manifestJson()));
+    }
+
+    private Map<String, Object> readSpec(String json) {
+        try {
+            return mapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {
+            });
+        } catch (Exception e) {
+            throw new IllegalStateException("版本规格不可解析", e);
+        }
+    }
+
+    private Map<String, Object> readManifest(String json) {
+        try {
+            return mapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {
+            });
+        } catch (Exception e) {
+            throw new IllegalStateException("Manifest 不可解析", e);
+        }
+    }
+
+    private String writeJson(Map<String, Object> manifest) {
+        try {
+            return mapper.writeValueAsString(manifest);
+        } catch (Exception e) {
+            throw new IllegalStateException("Manifest 序列化失败", e);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return value instanceof Map ? (Map<String, Object>) value : Map.of();
+    }
+
+    private static void putIfPresent(Map<String, Object> target, String key, Object value) {
+        if (value != null) {
+            target.put(key, value);
+        }
+    }
+
+    private static String requireText(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw ApiException.badRequest("FIELD_REQUIRED", field + " 不能为空");
+        }
+        return value.strip();
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.strip();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+}

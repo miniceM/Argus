@@ -1,8 +1,6 @@
 package com.argus.web;
 
 import com.argus.bridge.model.LangfuseCredentials;
-import com.argus.evaluation.EvaluatorCatalog;
-import com.argus.evaluation.EvaluatorDefinition;
 import com.argus.launch.LaunchService;
 import com.argus.launch.model.CreateLaunchRequest;
 import com.argus.launch.model.LaunchView;
@@ -29,11 +27,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class LaunchController {
 
     private final LaunchService launches;
-    private final EvaluatorCatalog catalog;
 
-    public LaunchController(LaunchService launches, EvaluatorCatalog catalog) {
+    public LaunchController(LaunchService launches) {
         this.launches = launches;
-        this.catalog = catalog;
     }
 
     @PostMapping("/experiment-launches")
@@ -58,30 +54,5 @@ public class LaunchController {
     @GetMapping("/experiment-launches/{id}")
     public LaunchView get(@PathVariable String id) {
         return launches.get(id);
-    }
-
-    /** 可用评测指标（冻结目录）。只读，便于控制台选择与排障。 */
-    @GetMapping("/evaluators")
-    public Map<String, Object> evaluators() {
-        List<Map<String, Object>> items = catalog.all().stream()
-                .map(LaunchController::summarize)
-                .toList();
-        return Map.of("count", items.size(), "catalog_source", catalog.source(), "evaluators", items);
-    }
-
-    private static Map<String, Object> summarize(EvaluatorDefinition definition) {
-        Map<String, Object> row = new java.util.LinkedHashMap<>();
-        row.put("id", definition.id());
-        row.put("name", definition.name());
-        row.put("version", definition.version());
-        row.put("result_type", definition.resultType());
-        row.put("scope", definition.scope());
-        row.put("threshold", definition.threshold());
-        row.put("direction", definition.direction());
-        row.put("critical", definition.critical());
-        row.put("default_selected", definition.defaultSelected());
-        row.put("definition_digest", definition.definitionDigest());
-        row.put("description", definition.displayDescription() == null ? "" : definition.displayDescription());
-        return row;
     }
 }

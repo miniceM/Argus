@@ -213,6 +213,9 @@ make web-test       # services/argus-web：vitest（另跑 web-build 做类型�
   切换实现后 MUST 重新批准基线，禁止沿用旧 PASS。
 - 执行语义 MUST 保持：一个 DatasetItem 只有一条逻辑执行（重试只增 Attempt）、取消用代际隔离迟到结果、
   执行只读 Manifest 不读"最新配置"、`traceparent` 必须传播。
+- 评测执行器的语义 MUST 以 `services/argus-java/src/test/resources/evaluator-vectors.json` 为准：
+  改执行器逻辑后 MUST 运行 `python3 scripts/export_evaluator_vectors.py --write` 重新生成向量，
+  并由 `EvaluatorVectorsTest` 全绿；禁止手写期望值绕过对拍。
 - 执行队列用**数据库租约**（条件更新抢占 + `lease_token` 写回校验），不引入 Redis 等第二套调度；
   改动队列语义时 MUST 同步 `ExecutionQueueTest`（抢占互斥、过期接管、迟到写入被拒）。
 - 租约时长 MUST 大于单次调用可能耗时（`timeout_seconds × (max_retries+1)` + 余量），

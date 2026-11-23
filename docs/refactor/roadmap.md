@@ -1,6 +1,6 @@
 # Argus 重构路线图：Python 侧缩为 Langfuse 桥接，Java 侧承接控制面
 
-> 状态：P0–P3b 已落地；执行器与评分待续（2026-11-23）
+> 状态：P0–P3b、P4-a 已落地；评分与证据链待续（2026-11-23）
 > 依据：`docs/product-boundaries.md`、`AGENTS.md` §2、`docs/usage-guide.md`
 
 ---
@@ -240,9 +240,41 @@ Langfuse
 
 ---
 
-### P4 · B 接管评分采纳与证据
+### P4-a · 评测执行器 + 逐指标对拍 —— ✅ 已交付（2026-11-23）
 
-**范围**：类型化结果、QualityPolicy、Snapshot 修订、Baseline、Comparison、ReleaseGate。
+**范围**
+
+- Java 实现 9 个内置指标（numeric / boolean / categorical / text），产出
+  `TypedEvaluationResult`（保留原类型，不提前压成数字）。
+- `POST /api/v1/evaluators/{id}/preview`：拿真实响应试算，用于验证语义与排查；
+  明确标注"不产生证据"。
+- 对拍：`scripts/export_evaluator_vectors.py` 直接调用 Python 真实函数导出 35 条向量，
+  Java 逐条比对 `value` 与 `data_type`。
+
+**刻意保留的语义（最容易写错的地方）**
+
+- `required_tool` 为空 → 通过（没有要求就是满足要求）；
+- `pii_safe` 取 `must_not_disclose`，缺失才回退 `forbidden_fields`；
+- `resolution_bucket`：`escalated` 优先于"有回答"；
+- `run_pass_rate`：只统计 `overall_pass`，非数值跳过而不是当 0；
+- `answer_excerpt` 的工具列表按码点排序，保证文本稳定可复读。
+
+**验收证据**
+
+- `EvaluatorVectorsTest`：35/35 与 Python 一致；未知指标报 `EVALUATOR_NOT_EXECUTABLE`。
+- `EvaluatorPreviewTest`：布尔/分类结果类型不被抹平。
+- `mvn test` 111 passed。
+
+**尚未完成（P4-b）**
+
+- 执行完的条目还没有跑评分：`execution_items.output_json` 只是原始输出。
+- 类型化结果未落库、未出 Snapshot、未参与 QualityPolicy 判定。
+
+---
+
+### P4-b · 评分、快照与质量结论
+
+**范围**：类型化结果落库、Snapshot 修订、QualityPolicy 判定、Baseline、Comparison、ReleaseGate。
 
 **前置**：A 新增 `POST /api/v1/otlp/projections`（受控、有界），用于把已冻结结果投影到 Langfuse；Java 侧不再直接拼 OTLP。
 

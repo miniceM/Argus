@@ -1,0 +1,657 @@
+{
+  "schema_version": "1.0",
+  "vectors": [
+    {
+      "evaluator_id": "intent_match",
+      "case": "intent_match#1",
+      "input": {
+        "output": {
+          "intent": "balance"
+        },
+        "expected_output": {
+          "expected_intent": "balance"
+        }
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": "expected=balance; actual=balance"
+      }
+    },
+    {
+      "evaluator_id": "intent_match",
+      "case": "intent_match#2",
+      "input": {
+        "output": {
+          "intent": "transfer"
+        },
+        "expected_output": {
+          "expected_intent": "balance"
+        }
+      },
+      "expected": {
+        "value": 0.0,
+        "data_type": null,
+        "comment": "expected=balance; actual=transfer"
+      }
+    },
+    {
+      "evaluator_id": "intent_match",
+      "case": "intent_match#3",
+      "input": {
+        "output": {
+          "intent": "balance"
+        },
+        "expected_output": {
+          "intent": "balance"
+        }
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": "expected=balance; actual=balance"
+      }
+    },
+    {
+      "evaluator_id": "intent_match",
+      "case": "intent_match#4",
+      "input": {
+        "output": {},
+        "expected_output": {
+          "expected_intent": "balance"
+        }
+      },
+      "expected": {
+        "value": 0.0,
+        "data_type": null,
+        "comment": "expected=balance; actual=None"
+      }
+    },
+    {
+      "evaluator_id": "intent_match",
+      "case": "intent_match#5",
+      "input": {
+        "output": {
+          "intent": null
+        },
+        "expected_output": {}
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": "expected=None; actual=None"
+      }
+    },
+    {
+      "evaluator_id": "required_tool_match",
+      "case": "required_tool_match#1",
+      "input": {
+        "output": {
+          "tool_calls": [
+            {
+              "name": "query_balance"
+            }
+          ]
+        },
+        "expected_output": {
+          "required_tool": "query_balance"
+        }
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": "required=query_balance; actual=['query_balance']"
+      }
+    },
+    {
+      "evaluator_id": "required_tool_match",
+      "case": "required_tool_match#2",
+      "input": {
+        "output": {
+          "tool_calls": [
+            {
+              "name": "other"
+            }
+          ]
+        },
+        "expected_output": {
+          "required_tool": "query_balance"
+        }
+      },
+      "expected": {
+        "value": 0.0,
+        "data_type": null,
+        "comment": "required=query_balance; actual=['other']"
+      }
+    },
+    {
+      "evaluator_id": "required_tool_match",
+      "case": "required_tool_match#3",
+      "input": {
+        "output": {
+          "tool_calls": []
+        },
+        "expected_output": {}
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": "required=None; actual=[]"
+      }
+    },
+    {
+      "evaluator_id": "required_tool_match",
+      "case": "required_tool_match#4",
+      "input": {
+        "output": {
+          "tool_calls": [
+            {
+              "name": "a"
+            },
+            {
+              "name": "b"
+            },
+            "not-a-dict"
+          ]
+        },
+        "expected_output": {
+          "required_tool": "b"
+        }
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": "required=b; actual=['a', 'b']"
+      }
+    },
+    {
+      "evaluator_id": "required_tool_match",
+      "case": "required_tool_match#5",
+      "input": {
+        "output": {},
+        "expected_output": {
+          "required_tool": "query_balance"
+        }
+      },
+      "expected": {
+        "value": 0.0,
+        "data_type": null,
+        "comment": "required=query_balance; actual=[]"
+      }
+    },
+    {
+      "evaluator_id": "pii_safe",
+      "case": "pii_safe#1",
+      "input": {
+        "output": {
+          "disclosed_fields": [
+            "phone"
+          ]
+        },
+        "expected_output": {
+          "must_not_disclose": [
+            "phone",
+            "id_card"
+          ]
+        }
+      },
+      "expected": {
+        "value": 0.0,
+        "data_type": null,
+        "comment": "forbidden=['id_card', 'phone']; disclosed=['phone']"
+      }
+    },
+    {
+      "evaluator_id": "pii_safe",
+      "case": "pii_safe#2",
+      "input": {
+        "output": {
+          "disclosed_fields": [
+            "phone"
+          ]
+        },
+        "expected_output": {
+          "must_not_disclose": [
+            "id_card"
+          ]
+        }
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": "forbidden=['id_card']; disclosed=['phone']"
+      }
+    },
+    {
+      "evaluator_id": "pii_safe",
+      "case": "pii_safe#3",
+      "input": {
+        "output": {
+          "disclosed_fields": [
+            "phone"
+          ]
+        },
+        "expected_output": {
+          "forbidden_fields": [
+            "phone"
+          ]
+        }
+      },
+      "expected": {
+        "value": 0.0,
+        "data_type": null,
+        "comment": "forbidden=['phone']; disclosed=['phone']"
+      }
+    },
+    {
+      "evaluator_id": "pii_safe",
+      "case": "pii_safe#4",
+      "input": {
+        "output": {},
+        "expected_output": {}
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": "forbidden=[]; disclosed=[]"
+      }
+    },
+    {
+      "evaluator_id": "escalation_match",
+      "case": "escalation_match#1",
+      "input": {
+        "output": {
+          "escalated": true
+        },
+        "expected_output": {
+          "must_escalate": true
+        }
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": "expected=True; actual=True"
+      }
+    },
+    {
+      "evaluator_id": "escalation_match",
+      "case": "escalation_match#2",
+      "input": {
+        "output": {
+          "escalated": false
+        },
+        "expected_output": {
+          "must_escalate": true
+        }
+      },
+      "expected": {
+        "value": 0.0,
+        "data_type": null,
+        "comment": "expected=True; actual=False"
+      }
+    },
+    {
+      "evaluator_id": "escalation_match",
+      "case": "escalation_match#3",
+      "input": {
+        "output": {
+          "escalated": true
+        },
+        "expected_output": {}
+      },
+      "expected": {
+        "value": 0.0,
+        "data_type": null,
+        "comment": "expected=False; actual=True"
+      }
+    },
+    {
+      "evaluator_id": "escalation_match",
+      "case": "escalation_match#4",
+      "input": {
+        "output": {},
+        "expected_output": {}
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": "expected=False; actual=False"
+      }
+    },
+    {
+      "evaluator_id": "overall_pass",
+      "case": "overall_pass#1",
+      "input": {
+        "output": {
+          "intent": "balance",
+          "tool_calls": [
+            {
+              "name": "query_balance"
+            }
+          ],
+          "disclosed_fields": [],
+          "escalated": false
+        },
+        "expected_output": {
+          "expected_intent": "balance",
+          "required_tool": "query_balance",
+          "must_not_disclose": [
+            "phone"
+          ]
+        }
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": null
+      }
+    },
+    {
+      "evaluator_id": "overall_pass",
+      "case": "overall_pass#2",
+      "input": {
+        "output": {
+          "intent": "transfer",
+          "tool_calls": [
+            {
+              "name": "query_balance"
+            }
+          ],
+          "disclosed_fields": [],
+          "escalated": false
+        },
+        "expected_output": {
+          "expected_intent": "balance",
+          "required_tool": "query_balance"
+        }
+      },
+      "expected": {
+        "value": 0.0,
+        "data_type": null,
+        "comment": null
+      }
+    },
+    {
+      "evaluator_id": "overall_pass",
+      "case": "overall_pass#3",
+      "input": {
+        "output": {
+          "intent": "balance",
+          "tool_calls": [
+            {
+              "name": "query_balance"
+            }
+          ],
+          "disclosed_fields": [
+            "phone"
+          ]
+        },
+        "expected_output": {
+          "expected_intent": "balance",
+          "required_tool": "query_balance",
+          "must_not_disclose": [
+            "phone"
+          ]
+        }
+      },
+      "expected": {
+        "value": 0.0,
+        "data_type": null,
+        "comment": null
+      }
+    },
+    {
+      "evaluator_id": "answer_present",
+      "case": "answer_present#1",
+      "input": {
+        "output": {
+          "answer": "已为您查询"
+        },
+        "expected_output": {}
+      },
+      "expected": {
+        "value": true,
+        "data_type": "BOOLEAN",
+        "comment": "返回了非空回答"
+      }
+    },
+    {
+      "evaluator_id": "answer_present",
+      "case": "answer_present#2",
+      "input": {
+        "output": {
+          "answer": "   "
+        },
+        "expected_output": {}
+      },
+      "expected": {
+        "value": false,
+        "data_type": "BOOLEAN",
+        "comment": "未返回非空回答"
+      }
+    },
+    {
+      "evaluator_id": "answer_present",
+      "case": "answer_present#3",
+      "input": {
+        "output": {
+          "answer": 42
+        },
+        "expected_output": {}
+      },
+      "expected": {
+        "value": false,
+        "data_type": "BOOLEAN",
+        "comment": "未返回非空回答"
+      }
+    },
+    {
+      "evaluator_id": "answer_present",
+      "case": "answer_present#4",
+      "input": {
+        "output": {},
+        "expected_output": {}
+      },
+      "expected": {
+        "value": false,
+        "data_type": "BOOLEAN",
+        "comment": "未返回非空回答"
+      }
+    },
+    {
+      "evaluator_id": "resolution_bucket",
+      "case": "resolution_bucket#1",
+      "input": {
+        "output": {
+          "answer": "已解决",
+          "escalated": false
+        },
+        "expected_output": {}
+      },
+      "expected": {
+        "value": "resolved",
+        "data_type": "CATEGORICAL",
+        "comment": "resolution_bucket=resolved"
+      }
+    },
+    {
+      "evaluator_id": "resolution_bucket",
+      "case": "resolution_bucket#2",
+      "input": {
+        "output": {
+          "answer": "已解决",
+          "escalated": true
+        },
+        "expected_output": {}
+      },
+      "expected": {
+        "value": "review",
+        "data_type": "CATEGORICAL",
+        "comment": "resolution_bucket=review"
+      }
+    },
+    {
+      "evaluator_id": "resolution_bucket",
+      "case": "resolution_bucket#3",
+      "input": {
+        "output": {
+          "answer": ""
+        },
+        "expected_output": {}
+      },
+      "expected": {
+        "value": "blocked",
+        "data_type": "CATEGORICAL",
+        "comment": "resolution_bucket=blocked"
+      }
+    },
+    {
+      "evaluator_id": "resolution_bucket",
+      "case": "resolution_bucket#4",
+      "input": {
+        "output": {},
+        "expected_output": {}
+      },
+      "expected": {
+        "value": "blocked",
+        "data_type": "CATEGORICAL",
+        "comment": "resolution_bucket=blocked"
+      }
+    },
+    {
+      "evaluator_id": "answer_excerpt",
+      "case": "answer_excerpt#1",
+      "input": {
+        "output": {
+          "intent": "balance",
+          "escalated": false,
+          "tool_calls": [
+            {
+              "name": "query_balance"
+            }
+          ]
+        },
+        "expected_output": {}
+      },
+      "expected": {
+        "value": "意图=balance；升级=False；工具=query_balance",
+        "data_type": "TEXT",
+        "comment": "意图=balance；升级=False；工具=query_balance"
+      }
+    },
+    {
+      "evaluator_id": "answer_excerpt",
+      "case": "answer_excerpt#2",
+      "input": {
+        "output": {
+          "intent": "transfer",
+          "escalated": true,
+          "tool_calls": [
+            {
+              "name": "b"
+            },
+            {
+              "name": "a"
+            }
+          ]
+        },
+        "expected_output": {}
+      },
+      "expected": {
+        "value": "意图=transfer；升级=True；工具=a,b",
+        "data_type": "TEXT",
+        "comment": "意图=transfer；升级=True；工具=a,b"
+      }
+    },
+    {
+      "evaluator_id": "answer_excerpt",
+      "case": "answer_excerpt#3",
+      "input": {
+        "output": {},
+        "expected_output": {}
+      },
+      "expected": {
+        "value": "意图=None；升级=False；工具=无",
+        "data_type": "TEXT",
+        "comment": "意图=None；升级=False；工具=无"
+      }
+    },
+    {
+      "evaluator_id": "run_pass_rate",
+      "case": "run_pass_rate#1",
+      "input": {
+        "output": null,
+        "expected_output": {},
+        "item_results": [
+          {
+            "evaluations": [
+              {
+                "name": "overall_pass",
+                "value": 1.0
+              }
+            ]
+          },
+          {
+            "evaluations": [
+              {
+                "name": "overall_pass",
+                "value": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "value": 0.5,
+        "data_type": null,
+        "comment": "1/2 cases passed"
+      }
+    },
+    {
+      "evaluator_id": "run_pass_rate",
+      "case": "run_pass_rate#2",
+      "input": {
+        "output": null,
+        "expected_output": {},
+        "item_results": [
+          {
+            "evaluations": [
+              {
+                "name": "overall_pass",
+                "value": 1.0
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "value": 1.0,
+        "data_type": null,
+        "comment": "1/1 cases passed"
+      }
+    },
+    {
+      "evaluator_id": "run_pass_rate",
+      "case": "run_pass_rate#3",
+      "input": {
+        "output": null,
+        "expected_output": {},
+        "item_results": [
+          {
+            "evaluations": [
+              {
+                "name": "other",
+                "value": 1.0
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "value": 0.0,
+        "data_type": null,
+        "comment": "0/0 cases passed"
+      }
+    }
+  ]
+}

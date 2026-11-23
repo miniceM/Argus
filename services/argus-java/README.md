@@ -26,6 +26,7 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 | `GET /api/v1/experiment-launches` | 列表（不含 Manifest） |
 | `GET /api/v1/experiment-launches/{id}` | 详情（含完整 Manifest） |
 | `GET /api/v1/evaluators` | 内置评测指标目录（9 个，含 `definition_digest`） |
+| `POST /api/v1/evaluators/{id}/preview` | 用一段真实响应试算某指标（**不产生证据**） |
 | `POST /api/v1/experiment-launches/{id}/execute` | 触发执行（FROZEN → RUNNING，异步） |
 | `POST /api/v1/experiment-launches/{id}/cancel` | 取消（FROZEN 直接 CANCELLED；RUNNING 转 CANCELLING） |
 | `GET /api/v1/experiment-launches/{id}/execution` | 逐条执行状态、尝试次数、trace 与错误码 |
@@ -126,6 +127,37 @@ claim:   UPDATE ... SET status='running', lease_token=?, lease_expires_at=?
 
 **当前不做**：`rate_limit_per_minute`（只限并发）、队列持久化、进程重启接管、失败项重跑。
 
+### 评测执行器（P4-a）
+
+9 个内置指标在 Java 侧实现，输出 `TypedEvaluationResult`：
+
+| 类型 | 指标 |
+|---|---|
+| numeric | `intent_match`、`required_tool_match`、`pii_safe`、`escalation_match`、`overall_pass`、`run_pass_rate` |
+| boolean | `answer_present` |
+| categorical | `resolution_bucket`（`blocked / review / resolved`，有序） |
+| text | `answer_excerpt` |
+
+**为什么不先压成数字**：布尔 false 与"没产出"是两件事，分类值被字符串比较会出错。
+归一化只在绑定的 `normalization_rule` 里显式发生。
+
+```bash
+curl -X POST localhost:8090/api/v1/evaluators/resolution_bucket/preview \
+  -H 'Content-Type: application/json' \
+  -d '{"output":{"answer":"已解决","escalated":true}}'
+# {"evaluator_id":"resolution_bucket","value":"review","data_type":"CATEGORICAL",...}
+```
+
+### 执行器对拍（改语义前必读）
+
+```bash
+python3 scripts/export_evaluator_vectors.py --write   # 从 Python 真实函数导出 35 条向量
+mvn -q test -Dtest=EvaluatorVectorsTest
+```
+
+向量不是手写的期望值。**任何语义改动（哪怕只是回退分支）都必须重新导出并让对拍通过**，
+否则 Java 与 Python 会在"看起来都对"的情况下给出不同结论。
+
 ### 摘要代际（迁移期必须知道）
 
 | 摘要 | 与 Python 一致？ |
@@ -152,7 +184,7 @@ claim:   UPDATE ... SET status='running', lease_token=?, lease_expires_at=?
 ```bash
 export ARGUS_CREDENTIAL_KEY=$(python3 -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())")
 
-mvn -q test                   # 68 个用例（H2 内存库）
+mvn -q test                   # 111 个用例（H2 内存库）
 mvn -q spring-boot:run        # 默认 :8090，数据落 ./data/argus-java
 
 # 接生产库：

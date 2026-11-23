@@ -17,3 +17,5 @@ examples/flowise/.runtime/
 /task/
 services/argus-java/target/
 .workbuddy/
+services/argus-web/node_modules/
+services/argus-web/dist/

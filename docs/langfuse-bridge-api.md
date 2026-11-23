@@ -29,6 +29,18 @@ Bridge 是**唯一**持有 Langfuse SDK 的进程。它只做三件事：
 | 错误信封 | `{"error":{"code":"...","message":"..."}}` |
 | 秘密 | 任何响应、日志都不含 pk/sk、上游响应原文 |
 
+### 凭据来源（两种模式）
+
+| 模式 | 触发条件 | 行为 |
+|---|---|---|
+| 按请求转发（推荐） | 请求头同时带 `X-Langfuse-Base-Url` / `X-Langfuse-Public-Key` / `X-Langfuse-Secret-Key` | 按请求构造 client，请求结束即关闭；不缓存、不落盘 |
+| 服务端环境配置（兼容） | 三个头都缺 | 使用进程环境变量里的 `LANGFUSE_*` |
+
+- 只提供部分头 → `400 INVALID_CREDENTIAL_HEADERS`，**不回退**到环境配置。
+- 可选 `X-Langfuse-Project-Id`，用于强校验目标项目。
+- `X-Langfuse-Base-Url` 必须是 http(s) 纯 origin（无路径/查询/内嵌凭据）。
+- Bridge 不记录这些头部；反向代理与访问日志需自行确保不落 header。
+
 ### 错误码
 
 | code | HTTP | 含义 |
@@ -44,6 +56,9 @@ Bridge 是**唯一**持有 Langfuse SDK 的进程。它只做三件事：
 | `INVALID_ENVIRONMENT` | 400 | `environment` 为空或仅空白 |
 | `DATASET_FETCH_FAILED` / `SCORES_FETCH_FAILED` | 502 | 其他上游失败 |
 | `CANDIDATES_FETCH_FAILED` / `OBSERVATIONS_FETCH_FAILED` | 502 | 候选/观测拉取失败 |
+| `INVALID_CREDENTIAL_HEADERS` | 400 | 凭据头不完整或 origin 非法 |
+| `EMPTY_OTLP_PAYLOAD` / `OTLP_PAYLOAD_TOO_LARGE` | 400 / 413 | OTLP 载荷为空或超过 8 MiB |
+| `OTLP_REJECTED` | 422 | Langfuse 以 4xx 拒绝载荷 |
 | `BRIDGE_INTERNAL` | 500 | 桥接自身异常（不返回堆栈） |
 
 > Java 侧不得依赖 `message` 文案做分支判断，只看 `code`。
@@ -206,6 +221,32 @@ snapshot_digest = hex(sha256(canonical.encode("utf-8")))
 ```
 
 **刻意不返回 `input` / `output`**：业务载荷不穿过桥接层，需要时按需单开端点并评估脱敏。
+
+### 3.7 `POST /api/v1/otlp/projections`
+
+Bridge 是**唯一**向 Langfuse 发 OTLP 的出口。此端点只做鉴权与状态映射，不解析、不重写、不记录载荷内容。
+
+| 项 | 约定 |
+|---|---|
+| Content-Type | `application/x-protobuf` |
+| Body | 调用方已构造好的 `ExportTraceServiceRequest` 字节 |
+| 大小上限 | 8 MiB |
+| 成功 | `202 {"accepted": true, "upstream_status": 202}` |
+| 鉴权 | 使用与其它端点相同的凭据来源（请求头或环境配置） |
+
+```bash
+curl -X POST "$BRIDGE/api/v1/otlp/projections" \
+  -H "Content-Type: application/x-protobuf" \
+  -H "X-Langfuse-Base-Url: https://cloud.langfuse.com" \
+  -H "X-Langfuse-Public-Key: $PK" \
+  -H "X-Langfuse-Secret-Key: $SK" \
+  --data-binary @payload.pb
+```
+
+上游映射：401/403 → `LANGFUSE_AUTH_FAILED`(502)；429 → `LANGFUSE_RATE_LIMITED`(503)；
+5xx → `LANGFUSE_UNAVAILABLE`(503)；其它 4xx → `OTLP_REJECTED`(422)。
+
+> 载荷构造仍在调用方（当前为 Python Runner）。是否把构造逻辑也搬进 Bridge 属 P4，届时需单独评审脱敏与体积边界。
 
 ---
 

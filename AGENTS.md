@@ -118,6 +118,7 @@ CI/CD    = 构建/部署/灰度/回滚与最终发布授权
 | Eval Runner（控制面） | `services/eval-runner/` | Python 3.12 / FastAPI / SQLAlchemy / psycopg / Redis | `app/`、`docs/openapi.json` |
 | Langfuse Bridge（重构 A 模块） | `services/langfuse-bridge/` | Python 3.12+ / FastAPI / Langfuse SDK | `app/gateway.py`、`docs/langfuse-bridge-api.md` |
 | Java 控制面（重构 B 模块） | `services/argus-java/` | Java 21 / Spring Boot 3.4 / Maven | `pom.xml`、`docs/refactor/roadmap.md` |
+| 控制面前端（重构 B 前端） | `services/argus-web/` | Vue 3 / Vite / TypeScript / Vitest | `src/api/types.ts`、`services/argus-web/README.md` |
 | Console（管理前端） | `services/console/` | TypeScript / React / Vite / Vitest / Playwright / pnpm | `src/features/`、`e2e/` |
 | Demo Agent（被测样例） | `services/demo-agent/` | Python / FastAPI | `services/demo-agent/app.py` |
 | Langfuse i18n 镜像 | `deploy/langfuse/` | Dockerfile / Patch / Node 脚本 | `deploy/langfuse/README.md` |
@@ -197,6 +198,7 @@ Agent v2: overall_pass = 6 / 6
 ```bash
 make bridge-test    # services/langfuse-bridge：pytest，全部使用假客户端
 make java-test      # services/argus-java：mvn test
+make web-test       # services/argus-web：vitest（另跑 web-build 做类型检查与构建）
 ```
 
 - 两者 MUST 在涉及各自改动的 PR 中通过；`make validate` 的 8 步仍以现有 Runner/Console 为准。

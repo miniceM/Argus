@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import json
 import time
 from datetime import UTC, datetime
 from typing import Any
+
+import httpx
 
 from .candidates import build_candidates
 from .config import Settings
@@ -24,6 +27,9 @@ from .models import (
 BRIDGE_VERSION = "0.1.0"
 
 
+OTEL_ENDPOINT_PATH = "/api/public/otel/v1/traces"
+OTEL_INGESTION_VERSION = "4"
+MAX_OTLP_PAYLOAD_BYTES = 8 * 1024 * 1024
 CANDIDATES_CACHE_TTL_SECONDS = 30.0
 _MAX_PAGES = 100
 _CANDIDATES_CACHE: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]]]] = {}
@@ -75,9 +81,11 @@ class LangfuseGateway:
     避免在桥接层引入第二个 OTLP exporter。
     """
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, *, otlp_transport: Any | None = None):
         self._settings = settings
         self._client: Any | None = None
+        # 仅测试注入；生产为 None，使用 httpx 默认传输。
+        self._otlp_transport = otlp_transport
 
     @property
     def configured(self) -> bool:
@@ -203,7 +211,8 @@ class LangfuseGateway:
         env = (environment or "").strip().lower()
         if not env:
             raise BridgeError("INVALID_ENVIRONMENT", "environment 不能为空", 400)
-        cache_key = (self._settings.base_url, self._settings.project_id, env)
+        credential_fp = hashlib.sha256((self._settings.public_key or "").encode()).hexdigest()[:12]
+        cache_key = (self._settings.base_url, self._settings.project_id, env, credential_fp)
         cached = _CANDIDATES_CACHE.get(cache_key)
         now = time.monotonic()
         if cached is not None and (now - cached[0]) < CANDIDATES_CACHE_TTL_SECONDS:
@@ -231,6 +240,45 @@ class LangfuseGateway:
         return CandidateList(
             environment=env, count=len(rows), candidates=[ScoreCandidate.model_validate(row) for row in rows]
         )
+
+    def post_otlp(self, payload: bytes) -> int:
+        """把调用方已构造好的 OTLP 载荷转发给 Langfuse（Bridge 是唯一出网口）。
+
+        只做鉴权与状态映射，不解析、不重写、不记录载荷内容。
+        """
+        if not self._settings.configured:
+            raise BridgeError("BRIDGE_NOT_CONFIGURED", "未配置 Langfuse 连接信息", 503)
+        if not payload:
+            raise BridgeError("EMPTY_OTLP_PAYLOAD", "OTLP 载荷为空", 400)
+        if len(payload) > MAX_OTLP_PAYLOAD_BYTES:
+            raise BridgeError("OTLP_PAYLOAD_TOO_LARGE", "OTLP 载荷超过 8 MiB 上限", 413)
+
+        base_url = (self._settings.base_url or "").rstrip("/")
+        auth = base64.b64encode(f"{self._settings.public_key}:{self._settings.secret_key}".encode()).decode("ascii")
+        headers = {
+            "content-type": "application/x-protobuf",
+            "authorization": f"Basic {auth}",
+            "x-langfuse-ingestion-version": OTEL_INGESTION_VERSION,
+        }
+        try:
+            with httpx.Client(
+                transport=self._otlp_transport,
+                timeout=self._settings.timeout_seconds,
+                follow_redirects=False,
+            ) as http:
+                response = http.post(f"{base_url}{OTEL_ENDPOINT_PATH}", content=payload, headers=headers)
+        except httpx.HTTPError:
+            raise BridgeError("LANGFUSE_UNAVAILABLE", "无法连接 Langfuse", 503) from None
+
+        if response.status_code in (200, 201, 202, 204):
+            return response.status_code
+        if response.status_code in (401, 403):
+            raise BridgeError("LANGFUSE_AUTH_FAILED", "Langfuse 认证失败，请检查服务端凭据", 502)
+        if response.status_code == 429:
+            raise BridgeError("LANGFUSE_RATE_LIMITED", "Langfuse 限流，请稍后重试", 503)
+        if response.status_code >= 500:
+            raise BridgeError("LANGFUSE_UNAVAILABLE", "Langfuse 服务不可用", 503)
+        raise BridgeError("OTLP_REJECTED", f"Langfuse 拒绝 OTLP 载荷（HTTP {response.status_code}）", 422)
 
     def list_observations(self, *, trace_id: str, limit: int = 100) -> ObservationList:
         client = self._lf()

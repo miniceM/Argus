@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Body, Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
-from .config import load_settings
+from .config import Settings, load_settings
+from .credentials import CredentialHeaderError, RequestCredentials, from_headers
 from .gateway import BRIDGE_VERSION, BridgeError, LangfuseGateway
 from .models import (
     CandidateList,
@@ -43,8 +44,37 @@ app = FastAPI(
 )
 
 
-def get_gateway(request: Request) -> LangfuseGateway:
-    return request.app.state.gateway
+def request_credentials(request: Request) -> RequestCredentials | None:
+    """按请求解析连接凭据；三个头都缺时返回 None，沿用服务端环境配置。"""
+    try:
+        return from_headers(request.headers.get)
+    except CredentialHeaderError as exc:
+        raise BridgeError("INVALID_CREDENTIAL_HEADERS", str(exc), 400) from None
+
+
+def get_gateway(
+    request: Request,
+    credentials: RequestCredentials | None = Depends(request_credentials),
+) -> Iterator[LangfuseGateway]:
+    """有请求凭据时按请求构造（用完即关）；否则复用环境配置的共享实例。"""
+    if credentials is None:
+        yield request.app.state.gateway
+        return
+
+    base = request.app.state.settings
+    scoped = LangfuseGateway(
+        Settings(
+            base_url=credentials.base_url,
+            public_key=credentials.public_key,
+            secret_key=credentials.secret_key,
+            project_id=credentials.project_id,
+            timeout_seconds=base.timeout_seconds,
+        )
+    )
+    try:
+        yield scoped
+    finally:
+        scoped.close()
 
 
 @app.exception_handler(BridgeError)
@@ -125,3 +155,13 @@ def observations(
     gateway: LangfuseGateway = Depends(get_gateway),
 ) -> ObservationList:
     return gateway.list_observations(trace_id=trace_id, limit=limit)
+
+
+@app.post("/api/v1/otlp/projections", status_code=202, summary="转发 OTLP 投影（Bridge 是唯一出网口）")
+def otlp_projection(
+    payload: bytes = Body(..., media_type="application/x-protobuf"),
+    gateway: LangfuseGateway = Depends(get_gateway),
+) -> dict[str, object]:
+    """bridge 只转发，不解析也不重写载荷；鉴权与状态映射由 gateway 完成。"""
+    upstream_status = gateway.post_otlp(payload)
+    return {"accepted": True, "upstream_status": upstream_status}

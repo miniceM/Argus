@@ -78,3 +78,15 @@ java-test:
 
 java-run:
 	cd services/argus-java && mvn -q spring-boot:run
+
+web-install:
+	cd services/argus-web && npm install
+
+web-dev:
+	cd services/argus-web && npm run dev
+
+web-test:
+	cd services/argus-web && npm run test
+
+web-build:
+	cd services/argus-web && npm run build

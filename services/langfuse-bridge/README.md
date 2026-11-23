@@ -19,7 +19,7 @@ app/gateway.py     Langfuse SDK 的唯一使用点（tracing_enabled=False，不
 app/candidates.py  候选发现的纯函数（与 eval-runner 同语义，便于逐条对拍）
 app/models.py      对外响应模型
 app/main.py        FastAPI 路由与错误处理
-tests/             21 个用例，全部使用假客户端，不发真实网络请求
+tests/             30 个用例，全部使用假客户端 / MockTransport，不发真实网络请求
 ```
 
 ## 本地运行
@@ -56,6 +56,17 @@ set -a && . ./.env && set +a
 | `GET /api/v1/scores` | 按 trace/observation 读 Score |
 | `GET /api/v1/managed-score-candidates` | 托管 Score 候选（30s 缓存，verified 语义见契约） |
 | `GET /api/v1/observations` | 观测摘要（不含 input/output） |
+| `POST /api/v1/otlp/projections` | 转发 OTLP 载荷（Bridge 是唯一出网口，上限 8 MiB） |
+
+## 凭据来源
+
+两种模式，二选一：
+
+1. **按请求转发（推荐）**：请求头 `X-Langfuse-Base-Url` / `X-Langfuse-Public-Key` /
+   `X-Langfuse-Secret-Key`（可选 `X-Langfuse-Project-Id`）。按请求构造 client，结束即关。
+2. **服务端环境配置（兼容）**：三个头都缺时，读下面这些变量。
+
+只给部分头会返回 `400 INVALID_CREDENTIAL_HEADERS`，不会悄悄回退。
 
 ## 环境变量
 

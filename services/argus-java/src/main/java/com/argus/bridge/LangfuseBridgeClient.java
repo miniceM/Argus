@@ -1,8 +1,10 @@
 package com.argus.bridge;
 
+import com.argus.bridge.model.BridgeHealth;
 import com.argus.bridge.model.CandidateList;
 import com.argus.bridge.model.ConnectionView;
 import com.argus.bridge.model.DatasetSnapshot;
+import com.argus.bridge.model.LangfuseCredentials;
 import com.argus.bridge.model.ObservationList;
 import com.argus.bridge.model.ScoreList;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -33,20 +35,38 @@ public class LangfuseBridgeClient {
         this.mapper = mapper;
     }
 
+    public BridgeHealth upstreamHealth() {
+        return get(URI.create("/healthz"), BridgeHealth.class, null);
+    }
+
     public ConnectionView connection() {
-        return get(URI.create("/api/v1/connection"), ConnectionView.class);
+        return connection(null);
+    }
+
+    public ConnectionView connection(LangfuseCredentials credentials) {
+        return get(URI.create("/api/v1/connection"), ConnectionView.class, credentials);
     }
 
     public DatasetSnapshot dataset(String name, String version) {
+        return dataset(name, version, null);
+    }
+
+    public DatasetSnapshot dataset(String name, String version, LangfuseCredentials credentials) {
         UriComponentsBuilder builder = UriComponentsBuilder.fromPath("/api/v1/datasets/{name}");
         if (version != null && !version.isBlank()) {
             builder.queryParam("version", version);
         }
         URI uri = builder.buildAndExpand(name).encode().toUri();
-        return get(uri, DatasetSnapshot.class);
+        return get(uri, DatasetSnapshot.class, credentials);
     }
 
     public ScoreList scores(String traceId, String observationId, String name, String source, Integer limit) {
+        return scores(traceId, observationId, name, source, limit, null);
+    }
+
+    public ScoreList scores(
+            String traceId, String observationId, String name, String source, Integer limit,
+            LangfuseCredentials credentials) {
         UriComponentsBuilder builder = UriComponentsBuilder.fromPath("/api/v1/scores")
                 .queryParam("trace_id", traceId);
         if (observationId != null && !observationId.isBlank()) {
@@ -61,30 +81,46 @@ public class LangfuseBridgeClient {
         if (limit != null) {
             builder.queryParam("limit", limit);
         }
-        return get(builder.build().encode().toUri(), ScoreList.class);
+        return get(builder.build().encode().toUri(), ScoreList.class, credentials);
     }
 
     public CandidateList candidates(String environment) {
+        return candidates(environment, null);
+    }
+
+    public CandidateList candidates(String environment, LangfuseCredentials credentials) {
         URI uri = UriComponentsBuilder.fromPath("/api/v1/managed-score-candidates")
                 .queryParam("environment", environment)
                 .build()
                 .encode()
                 .toUri();
-        return get(uri, CandidateList.class);
+        return get(uri, CandidateList.class, credentials);
     }
 
     public ObservationList observations(String traceId, Integer limit) {
+        return observations(traceId, limit, null);
+    }
+
+    public ObservationList observations(String traceId, Integer limit, LangfuseCredentials credentials) {
         UriComponentsBuilder builder = UriComponentsBuilder.fromPath("/api/v1/observations")
                 .queryParam("trace_id", traceId);
         if (limit != null) {
             builder.queryParam("limit", limit);
         }
-        return get(builder.build().encode().toUri(), ObservationList.class);
+        return get(builder.build().encode().toUri(), ObservationList.class, credentials);
     }
 
-    private <T> T get(URI uri, Class<T> type) {
-        return rest.get()
-                .uri(uri)
+    private <T> T get(URI uri, Class<T> type, LangfuseCredentials credentials) {
+        RestClient.RequestHeadersSpec<?> spec = rest.get().uri(uri);
+        if (credentials != null) {
+            spec = spec.header("X-Langfuse-Base-Url", credentials.baseUrl())
+                    .header("X-Langfuse-Public-Key", credentials.publicKey())
+                    .header("X-Langfuse-Secret-Key", credentials.secretKey());
+            if (credentials.projectId() != null && !credentials.projectId().isBlank()) {
+                spec = spec.header("X-Langfuse-Project-Id", credentials.projectId());
+            }
+        }
+        return spec
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, (request, response) -> {
                     throw translate(response);

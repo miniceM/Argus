@@ -1,6 +1,6 @@
 # Argus 重构路线图：Python 侧缩为 Langfuse 桥接，Java 侧承接控制面
 
-> 状态：P0、P1 已落地（2026-11-23）
+> 状态：P0、P1 已落地；P2 决策已确认（2026-11-23）
 > 依据：`docs/product-boundaries.md`、`AGENTS.md` §2、`docs/usage-guide.md`
 
 ---
@@ -8,8 +8,8 @@
 ## 1. 目标形态
 
 ```text
-Console / CLI / CI
-        │
+argus-web（Vue 3） / CLI / CI
+        │  HTTP
         ▼
 argus-java（B 模块，JDK 21 + Spring Boot）
   业务逻辑：Registry / Launch 冻结 / 执行编排 / 证据 / 门禁
@@ -87,14 +87,17 @@ Langfuse
 
 - Agent / AgentVersion / Credential 的注册与查询（含 `spec_digest` 口径）。
 - Launch 创建：四维冻结、Idempotency-Key、Manifest 生成。
+- Vue 控制台（`services/argus-web`）接入 B 的写端点。
 
 **关键约束**
 
 - Manifest 结构必须与现有 JSON **逐字节可解释**：字段名、排序、digest 算法（`sort_keys` + 紧凑分隔符）完全一致。
-- 数据表结构由 Java 侧 Flyway 接管；首个迁移只做"读取既有表"，不新建并行表。
-- **影子期**：同一请求分别打 Python 与 Java，比较 Manifest digest；不一致只告警不切换。
+- **不引入 Flyway**（2026-11-23 决策）：项目未投产，测试环境可直接全量重建 schema 并对齐。
+  代价是历史数据不迁移、演示数据需重新 bootstrap，验收时按"全新库"跑一遍。
+- **对拍期而非影子双写**：用同一批输入分别调用 Python 与 Java，比较生成的 Manifest digest；
+  只在测试库比较，不做生产双写（双写必然漂移且无法判定权威）。
 
-**退出条件**：连续 N 次影子比对 digest 100% 相等，才把写流量切到 Java。
+**退出条件**：全量切换后，`tests/` 中与 Manifest/Snapshot 相关的契约用例在 Java 侧等价通过。
 
 ---
 
@@ -160,11 +163,21 @@ Langfuse
 
 ---
 
-## 6. 待确认的开放问题
+## 6. 已确认的决策（2026-11-23）
 
-1. **凭证归属**：Agent 认证凭据目前由 Python 侧解析并用于出站调用；迁到 Java 后，是 Java 解密后随请求传给 A，还是 A 独立持有凭据库？（涉及"凭据只在引用处解析"的既有约束）
-2. **OTLP 投影**：A 新增写入端点后，是否需要保留 Java 侧的 outbox 重试语义，还是由 A 内部有界重试？
-3. **数据库迁移工具**：Java 接管后是否接受 Flyway 与现有手写迁移并存（建议：Flyway 从 P2 起接管新迁移，旧迁移标记为 baseline）。
+| # | 决策 | 落地方式 |
+|---|---|---|
+| 1 | **凭据由 Java 解密后传给 Bridge**，Bridge 不持久化 | Bridge 接受 `X-Langfuse-*` 请求头，按请求构造 client、用完即关；未提供时回落环境配置（兼容 demo） |
+| 2 | **OTLP 投影下沉到 Bridge** | Bridge 新增 `POST /api/v1/otlp/projections`，只做鉴权与状态映射，不解析/重写载荷；成为唯一出网口 |
+| 3 | **不使用 Flyway** | 未投产，测试环境可全量重建 schema；历史数据不迁移，演示数据重新 bootstrap |
+| 4 | **B 的前端使用 Vue**，新建 `services/argus-web` | Vue 3 + Vite + TS；只与 B 通信，凭据仅存内存并随请求转发 |
+
+### 已交付的跨阶段使能项
+
+- 凭据转发（决策 1）：Bridge 侧头解析 + 按请求作用域 client；Java 侧 `LangfuseCredentials` 透传。
+- OTLP 出口（决策 2）：`/api/v1/otlp/projections`（上限 8 MiB、有界、不记录载荷）。
+- Vue 控制台骨架（决策 4）：连接自检、Score 候选、数据集快照、观测摘要四个只读页。
+- 尚未做：Java 侧的凭据持有/解密（P2 与 Registry 一起落地）。当前 Vue 通过页面输入转发，仅用于桥接期。
 
 ---
 

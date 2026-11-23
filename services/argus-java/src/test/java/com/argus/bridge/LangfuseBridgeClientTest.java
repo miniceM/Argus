@@ -2,6 +2,7 @@ package com.argus.bridge;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import com.argus.bridge.model.CandidateList;
 import com.argus.bridge.model.ConnectionView;
+import com.argus.bridge.model.LangfuseCredentials;
 import com.argus.bridge.model.DatasetSnapshot;
 import com.argus.bridge.model.ObservationList;
 import com.argus.bridge.model.ScoreList;
@@ -146,6 +148,35 @@ class LangfuseBridgeClientTest {
 
         assertThat(list.count()).isEqualTo(1);
         assertThat(list.observations().get(0).name()).isEqualTo("remote-agent-http");
+        server.verify();
+    }
+
+    @Test
+    void forwardsPerRequestCredentialsAsHeaders() {
+        server.expect(requestTo("http://bridge.test/api/v1/connection"))
+                .andExpect(header("X-Langfuse-Base-Url", "https://lf.example"))
+                .andExpect(header("X-Langfuse-Public-Key", "pk-1"))
+                .andExpect(header("X-Langfuse-Secret-Key", "sk-1"))
+                .andExpect(header("X-Langfuse-Project-Id", "p-1"))
+                .andRespond(withSuccess("""
+                        {"verified":true,"project_id":"p-1","base_url":"https://lf.example","checked_at":"2026-11-23T00:00:00Z"}
+                        """, MediaType.APPLICATION_JSON));
+
+        client.connection(new LangfuseCredentials("https://lf.example", "pk-1", "sk-1", "p-1"));
+
+        server.verify();
+    }
+
+    @Test
+    void omitsCredentialHeadersWhenNotProvided() {
+        server.expect(requestTo("http://bridge.test/api/v1/connection"))
+                .andExpect(request -> assertThat(request.getHeaders().containsKey("X-Langfuse-Public-Key")).isFalse())
+                .andRespond(withSuccess("""
+                        {"verified":true,"project_id":"p-1","base_url":"https://lf.example","checked_at":"2026-11-23T00:00:00Z"}
+                        """, MediaType.APPLICATION_JSON));
+
+        client.connection();
+
         server.verify();
     }
 }

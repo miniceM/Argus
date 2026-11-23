@@ -12,11 +12,21 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 | 端点 | 说明 |
 |---|---|
 | `GET /api/v1/bridge/health` | 本模块存活 |
+| `GET /api/v1/bridge/health/upstream` | Bridge 存活与是否已配置环境凭据 |
 | `GET /api/v1/bridge/connection` | 经桥接校验 Langfuse 凭据与目标项目 |
 | `GET /api/v1/bridge/datasets/{name}?version=` | 经桥接读取已冻结数据集快照 |
 | `GET /api/v1/bridge/scores?trace_id=&source=` | 经桥接读取 Score 行 |
 | `GET /api/v1/bridge/candidates?environment=` | 托管 Score 候选（含 verified 标记） |
 | `GET /api/v1/bridge/observations?trace_id=` | 观测摘要（不含业务载荷） |
+
+### 凭据转发（桥接期）
+
+入站请求可带 `X-Langfuse-Base-Url` / `X-Langfuse-Public-Key` / `X-Langfuse-Secret-Key`
+（可选 `X-Langfuse-Project-Id`），B 会原样转发给 Bridge；三项都缺则沿用 Bridge 环境配置，
+只给部分返回 `400 INVALID_CREDENTIAL_HEADERS`。
+
+> 按 2026-11-23 决策，正式形态是 Java 持有并解密凭据；当前透传实现用于桥接期联调，
+> 凭据库与解密链路随 P2 的 Registry 一起落地。
 
 ## 目录
 
@@ -35,7 +45,7 @@ web/ApiExceptionHandler.java      错误信封投影
 # 先起桥接（另一个终端）
 #   cd services/langfuse-bridge && .venv/bin/uvicorn app.main:app --port 8099
 
-mvn -q test        # 11 个用例
+mvn -q test        # 15 个用例
 mvn -q spring-boot:run        # 默认 :8090
 ```
 

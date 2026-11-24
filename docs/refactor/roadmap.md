@@ -385,7 +385,7 @@ Java 更保守，但语义错了 —— 而且两边给出不同结论，跨实�
 
 ---
 
-### 执行层对拍（2026-11-23）
+### 执行层对拍（2026-11-23，认证头 11-24 补齐）
 
 上面那轮只覆盖"给定 output 之后"的判定；这一轮补**请求是怎么发出去的**。
 
@@ -397,10 +397,18 @@ Java 更保守，但语义错了 —— 而且两边给出不同结论，跨实�
 | 请求体 | 完整 JSON 相等（含中文、`null`、空串、嵌套对象） |
 | Content-Type | 归一后比较，忽略 charset 参数 |
 | `traceparent` | 只校验格式 `00-<32hex>-<16hex>-01`，不比具体值（随机） |
-| Authorization | 有认证时比较（本轮用例为无认证） |
+| 认证头 | **已覆盖**：bearer / basic / api_key（含/不含 prefix）与静态+凭据引用自定义头 |
+| 自定义业务头 | 认证场景比较"全部非客户端默认头"（含 `X-Api-Key` 等任意名字） |
 
-**刻意不比的**：`User-Agent`、`Accept-Encoding` 这类底层客户端默认头——由 httpx 与 JDK 各自决定，
-不一致不代表语义差异。比较范围写窄，结论才站得住。
+**刻意不比的**：`User-Agent`、`Accept-Encoding`、`Upgrade`/`HTTP2-Settings`（JDK 明文
+HTTP/2 协商）这类底层客户端默认头——由 httpx 与 JDK 各自决定，不一致不代表语义差异。
+比较范围写窄，结论才站得住。
+
+**认证场景的对拍边界**：凭据解析本身（存储/解密/启停）不在范围——两侧形态不同
+（Java 存 username/password 自行 base64；Python 的 token 对 basic 就是 base64 串）。
+两侧各用**桩**返回与真实落库相同形状的明文（Java 匿名子类覆写 `resolveSecret`，
+Python 替换 `executor.CredentialService`），只对拍最终拼出的出站头。basic 用例的密码
+含中文与冒号，验证两侧 UTF-8 + base64 编码路径一致。
 
 **结果**
 
@@ -409,10 +417,10 @@ Java 更保守，但语义错了 —— 而且两边给出不同结论，跨实�
 | 正常 200 | 3 条请求逐字段一致 | ✅ 一致 |
 | 持续 500 | 每条约 3 次尝试（`max_retries+1`） | ✅ 9 次 = 9 次 |
 | 返回 202 | 必须拒绝且**不重试** | ✅ 各 3 次（每条一次） |
+| 认证头（5 用例） | 逐头一致（含 basic UTF-8 base64） | ✅ 一致 |
 
 **仍未覆盖**
 
-- 认证头（bearer / basic / api_key）：Python 侧需要凭据库，本轮未搭。
 - 超时与 `Retry-After`：需要可控的慢响应端点。
 - `rate_limit_per_minute`：Python 有滑窗限流，Java 尚未实现（已在 todo）。
 - 幂等头（`Idempotency-Key`）：Python 有保留头清单，Java 未实现。

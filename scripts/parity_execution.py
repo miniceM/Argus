@@ -3,6 +3,8 @@
 
 上一轮只对拍了"给定 output 之后"的评分与判定；这里补齐**请求是怎么发出去的**：
 请求体映射、`traceparent`、Content-Type、方法/路径，以及失败时的重试次数。
+本轮新增场景 D：**认证头构造**——bearer / basic / api_key 与静态/凭据引用 Header，
+验证两侧"凭据 → 出站头"的拼接语义一致。
 
 做法：
 1. 起一个录制型 Agent，把收到的每个请求记下来；
@@ -10,19 +12,24 @@
 3. 清空记录，用 Python 的真实 executor 跑同一份输入；
 4. 逐请求比较。
 
-比较范围**刻意收窄**：只看 Argus 主动设置的头（Content-Type / traceparent / Authorization），
-不比 `User-Agent`、`Accept-Encoding` 这类底层客户端默认头 —— 它们由 httpx 与 JDK 各自决定，
-不一致不代表语义差异。`traceparent` 只校验格式，不比较具体值（值是随机的）。
+比较范围**刻意收窄**：只看 Argus 主动设置的头（Content-Type / traceparent / Authorization /
+自定义业务头），不比 `User-Agent`、`Accept-Encoding` 这类底层客户端默认头 —— 它们由 httpx
+与 JDK 各自决定，不一致不代表语义差异。`traceparent` 只校验格式，不比较具体值（值是随机的）。
+
+认证场景不比凭据解析本身（存储/解密/启停两侧形态不同）：Java 存 username/password 自行
+base64，Python 的 token 对 basic 就是 base64 串。两侧都按各自的真实落库形状喂桩凭据，
+只对拍最终拼出的 Header。
 
 用法：
     python3 scripts/parity_execution.py
-    python3 scripts/parity_execution.py --skip-retry    # 只比请求形状
+    python3 scripts/parity_execution.py --skip-retry    # 只比请求形状与认证头
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import re
 import subprocess
@@ -36,11 +43,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "services/eval-runner"))
 
 CASES = ROOT / "scripts" / "parity-execution-cases.json"
-JAVA_DIR = ROOT / "services" / "argus-java"
+JAVA_DIR = ROOT / "services/argus-java"
 TRACEPARENT = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-01$")
 
 # 只比较 Argus 主动设置的头；其余是客户端默认值，不属于契约。
 COMPARED_HEADERS = ("content-type", "traceparent", "authorization")
+
+# 认证场景比较"全部非客户端默认头"，以覆盖任意自定义业务头（X-Api-Key 等）。
+# upgrade / http2-settings 是 JDK HttpClient 的明文 HTTP/2 协商头，同样属于客户端行为。
+CLIENT_DEFAULT_HEADERS = frozenset(
+    {"host", "content-length", "connection", "accept", "accept-encoding", "user-agent",
+     "upgrade", "http2-settings"}
+)
 
 
 class RecordingAgent:
@@ -120,6 +134,29 @@ def run_java_probe(agent_url: str, output: Path) -> list[dict[str, object]]:
     return json.loads(output.read_text())["results"]
 
 
+def run_java_auth_probe(agent_url: str, auth_output: Path) -> list[dict[str, object]]:
+    """只跑认证路径探针（不设 parity.output，普通探针会被 assume 跳过）。"""
+    if auth_output.exists():
+        auth_output.unlink()
+    subprocess.run(
+        [
+            "mvn", "-q", "test",
+            "-Dtest=ExecutionParityProbeTest",
+            "-DfailIfNoTests=false",
+            f"-Dparity.agent.url={agent_url}",
+            f"-Dparity.cases={CASES}",
+            f"-Dparity.auth-output={auth_output}",
+        ],
+        cwd=JAVA_DIR,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    if not auth_output.exists():
+        raise RuntimeError("Java 认证探针没有产出结果文件（是否被 assume 跳过？）")
+    return json.loads(auth_output.read_text())["results"]
+
+
 async def run_python_probe(agent_url: str, cases: dict[str, object]) -> list[dict[str, object]]:
     try:
         from app.executor import RemoteAgentExecutor
@@ -182,6 +219,107 @@ async def run_python_probe(agent_url: str, cases: dict[str, object]) -> list[dic
     return results
 
 
+async def run_python_auth_probe(agent_url: str, cases: dict[str, object]) -> list[dict[str, object]]:
+    """认证路径的 Python 探针。
+
+    与 Java 探针对称：凭据解析（存储/解密/启停）不在对拍范围，用桩返回与真实
+    `CredentialService.resolve` 相同形状的 `ResolvedCredential`；桩返回的 token 按
+    Python 侧存储约定构造（basic 的 token 就是 `base64(user:pass)` 串）。
+    """
+    try:
+        from app import executor as executor_mod
+        from app.credentials import ResolvedCredential
+        from app.executor import RemoteAgentExecutor
+        from app.registry import AgentVersionSpec, map_request
+    except ModuleNotFoundError as exc:
+        raise SystemExit(
+            f"缺少依赖 {exc.name}：对拍需要 eval-runner 的运行环境，"
+            "请用该模块的虚拟环境执行（pip install -r services/eval-runner/requirements-dev.txt）"
+        ) from None
+
+    mapping = cases["request_mapping"]
+    base_input = cases["cases"][0]["input"]
+    auth_cases = cases.get("auth_cases", [])
+    credentials = {
+        case["credential"]["id"]: case["credential"] for case in auth_cases if case.get("credential")
+    }
+
+    def token_of(secret: dict[str, object]) -> str:
+        kind = secret["kind"]
+        if kind == "basic_auth":
+            raw = f"{secret['username']}:{secret['password']}".encode()
+            return base64.b64encode(raw).decode()
+        if kind == "api_key":
+            return str(secret["key"])
+        return str(secret["token"])
+
+    class StubCredentialService:
+        """形状对齐 app.credentials.CredentialService.resolve 的最小桩。"""
+
+        def __init__(self, _manager: object) -> None:
+            pass
+
+        def resolve(self, credential_id, kind=None, endpoint=None, environment=None):  # noqa: ARG002
+            secret = credentials[credential_id]
+            return ResolvedCredential(
+                token_of(secret), credential_id, 1, "managed", str(secret["kind"])
+            )
+
+    original_service = executor_mod.CredentialService
+    executor_mod.CredentialService = StubCredentialService  # type: ignore[assignment]
+    try:
+        results: list[dict[str, object]] = []
+        for case in auth_cases:
+            scheme = (case.get("http_auth") or {}).get("scheme", "none")
+            spec = AgentVersionSpec(
+                agent_id="parity",
+                version="v1",
+                endpoint=agent_url,
+                method="POST",
+                timeout_seconds=float(cases["timeout_seconds"]),
+                max_retries=0,
+                rate_limit_per_minute=600,
+                request_mapping=mapping,
+                credential_id=None if scheme == "none" else case["credential"]["id"],
+                http_auth=case.get("http_auth"),
+                http_headers=case.get("http_headers", []),
+            )
+            executor = RemoteAgentExecutor(spec, credential_db_manager=object())
+            payload = map_request(base_input, mapping)
+            traceparent = f"00-{uuid.uuid4().hex}-{uuid.uuid4().hex[:16]}-01"
+            counter = {"attempts": 0}
+
+            def on_attempt_end(*_args: object, _counter: dict[str, int] = counter) -> None:
+                _counter["attempts"] += 1
+
+            try:
+                result = await executor.invoke(
+                    payload, {"traceparent": traceparent}, on_attempt_end=on_attempt_end
+                )
+                results.append(
+                    {
+                        "name": case["name"],
+                        "success": 200 <= result.status_code < 300,
+                        "error_code": None,
+                        "http_status": result.status_code,
+                        "attempts": counter["attempts"],
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001 - 失败也是需要比较的结果
+                results.append(
+                    {
+                        "name": case["name"],
+                        "success": False,
+                        "error_code": type(exc).__name__,
+                        "http_status": None,
+                        "attempts": counter["attempts"],
+                    }
+                )
+        return results
+    finally:
+        executor_mod.CredentialService = original_service  # type: ignore[assignment]
+
+
 def compare_requests(java: list[dict[str, object]], python: list[dict[str, object]]) -> list[str]:
     problems: list[str] = []
     if len(java) != len(python):
@@ -232,6 +370,54 @@ def compare_attempts(java: list[dict[str, object]], python: list[dict[str, objec
             problems.append(
                 f"{name} 尝试次数不一致 java={left['attempts']} python={right['attempts']}"
             )
+    return problems
+
+
+def compare_auth_scenario(
+    cases: list[dict[str, object]],
+    java_requests: list[dict[str, object]],
+    python_requests: list[dict[str, object]],
+    java_results: list[dict[str, object]],
+    python_results: list[dict[str, object]],
+) -> list[str]:
+    """场景 D：逐认证用例比较出站头（覆盖全部非客户端默认头）。"""
+    problems: list[str] = []
+    if len(java_requests) != len(python_requests) or len(java_requests) != len(cases):
+        problems.append(
+            f"认证场景请求数不一致 java={len(java_requests)} python={len(python_requests)} "
+            f"应为 {len(cases)}"
+        )
+        return problems
+
+    java_by_name = {row["name"]: row for row in java_results}
+    python_by_name = {row["name"]: row for row in python_results}
+    for case, left, right in zip(cases, java_requests, python_requests, strict=True):
+        name = case["name"]
+        # 两侧都必须真实成功：凭据构造失败（409/桩缺失）不算"头一致"。
+        for side, rows in (("java", java_by_name), ("python", python_by_name)):
+            row = rows.get(name)
+            if row is None or not row.get("success"):
+                code = row.get("error_code") if row else "缺少结果"
+                problems.append(f"{name} {side} 侧未成功: {code}")
+
+        left_headers = {k: v for k, v in (left["headers"] or {}).items() if k not in CLIENT_DEFAULT_HEADERS}
+        right_headers = {k: v for k, v in (right["headers"] or {}).items() if k not in CLIENT_DEFAULT_HEADERS}
+        for header in sorted(set(left_headers) | set(right_headers)):
+            left_value = left_headers.get(header)
+            right_value = right_headers.get(header)
+            if header == "traceparent":
+                for side, value in (("java", left_value), ("python", right_value)):
+                    if not value or not TRACEPARENT.match(str(value)):
+                        problems.append(f"{name} {side} traceparent 格式非法: {value!r}")
+                continue
+            if header == "content-type":
+                left_norm = str(left_value or "").split(";")[0].strip()
+                right_norm = str(right_value or "").split(";")[0].strip()
+                if left_norm != right_norm:
+                    problems.append(f"{name} content-type 不一致 java={left_value} python={right_value}")
+                continue
+            if left_value != right_value:
+                problems.append(f"{name} {header} 不一致 java={left_value!r} python={right_value!r}")
     return problems
 
 
@@ -288,13 +474,37 @@ def main() -> int:
     for row in java_async:
         print(f"    {row['name']}: java success={row['success']} code={row['error_code']}")
 
+    print("\n== 场景 D：认证头构造（bearer / basic / api_key / 自定义头）==")
+    if not cases.get("auth_cases"):
+        print("  跳过（共享用例未定义 auth_cases）")
+    else:
+        with RecordingAgent(status=200) as agent:
+            auth_output = Path("/tmp/argus-parity-java-auth.json")
+            java_auth_results = run_java_auth_probe(agent.url, auth_output)
+            java_auth_requests = list(agent.requests)
+            agent.reset()
+            python_auth_results = asyncio.run(run_python_auth_probe(agent.url, cases))
+            python_auth_requests = list(agent.requests)
+        print(f"  Java 发出 {len(java_auth_requests)} 个请求，Python 发出 {len(python_auth_requests)} 个")
+        for case, request in zip(cases["auth_cases"], java_auth_requests, strict=False):
+            headers = {k: v for k, v in request["headers"].items() if k not in CLIENT_DEFAULT_HEADERS}
+            shown = {k: (v if k == "content-type" else v) for k, v in headers.items()}
+            print(f"    {case['name']}: {json.dumps(shown, ensure_ascii=False)}")
+        problems += compare_auth_scenario(
+            cases["auth_cases"],
+            java_auth_requests,
+            python_auth_requests,
+            java_auth_results,
+            python_auth_results,
+        )
+
     print("")
     if problems:
         print(f"发现 {len(problems)} 项差异：")
         for problem in problems:
             print(f"  - {problem}")
         return 2
-    print("结论：请求形状与重试行为一致。")
+    print("结论：请求形状、重试行为与认证头构造一致。")
     return 0
 
 

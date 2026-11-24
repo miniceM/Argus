@@ -7,6 +7,37 @@
   },
   "max_retries": 2,
   "timeout_seconds": 10,
+  "auth_cases": [
+    {
+      "name": "bearer",
+      "http_auth": { "scheme": "bearer" },
+      "credential": { "id": "cred-bearer", "kind": "bearer_token", "token": "parity-bearer-token-001" }
+    },
+    {
+      "name": "basic-utf8",
+      "http_auth": { "scheme": "basic" },
+      "credential": { "id": "cred-basic", "kind": "basic_auth", "username": "parity-user", "password": "p@ss:中文" }
+    },
+    {
+      "name": "api-key-with-prefix",
+      "http_auth": { "scheme": "api_key", "header_name": "X-Api-Key", "prefix": "KEY-" },
+      "credential": { "id": "cred-apikey", "kind": "api_key", "key": "parity-api-key-002" }
+    },
+    {
+      "name": "api-key-no-prefix",
+      "http_auth": { "scheme": "api_key", "header_name": "X-Custom-Key", "prefix": "" },
+      "credential": { "id": "cred-apikey2", "kind": "api_key", "key": "parity-api-key-003" }
+    },
+    {
+      "name": "static-and-secret-headers",
+      "http_auth": { "scheme": "none" },
+      "http_headers": [
+        { "name": "X-Static-Env", "value": "parity" },
+        { "name": "X-Tenant-Token", "credential_id": "cred-header", "prefix": "TOK " }
+      ],
+      "credential": { "id": "cred-header", "kind": "bearer_token", "token": "parity-header-token-004" }
+    }
+  ],
   "cases": [
     {
       "name": "simple",

@@ -1,0 +1,33 @@
+[Unit]
+Description=Argus Java Control Plane (B 模块：注册表/凭据/冻结/执行/评分)
+Documentation=file:/opt/argus/docs/intranet.md
+# Bridge 先起只是少一轮失败重试；Java 不依赖它也能启动
+After=network-online.target argus-bridge.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=argus
+Group=argus
+WorkingDirectory=/opt/argus/java
+EnvironmentFile=/etc/argus/java.env
+# 只绑回环：B 无入站鉴权，不得直接暴露到内网
+ExecStart=/usr/bin/java -XX:MaxRAMPercentage=50 -jar /opt/argus/java/argus-java.jar --server.address=127.0.0.1
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+# 让日志时间与库里时间口径一致；DB 会话时区也建议设 UTC
+Environment=TZ=UTC
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+# 用 PostgreSQL 时无需写盘。若临时改用 H2 文件库，必须放开数据目录：
+# ReadWritePaths=/opt/argus/java/data
+
+[Install]
+WantedBy=multi-user.target

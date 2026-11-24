@@ -1,0 +1,31 @@
+[Unit]
+Description=Argus Langfuse Bridge (A 模块：唯一持有 Langfuse SDK 与出网口)
+Documentation=file:/opt/argus/docs/intranet.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=argus
+Group=argus
+WorkingDirectory=/opt/argus/bridge
+EnvironmentFile=/etc/argus/bridge.env
+# 不写 .pyc：配合 ProtectSystem=strict，避免运行时往只读目录写文件
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+# 只绑回环：Bridge 无入站鉴权，不得直接暴露到内网
+ExecStart=/opt/argus/bridge/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8099 --workers 1
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

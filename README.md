@@ -174,6 +174,7 @@ Langfuse：Dataset / Trace / 托管评分 / 实验分析    CI/CD：核验质量
 | 你想知道 | 去看 |
 |---|---|
 | 重构路线图：Python 缩为 Langfuse 桥接、Java 承接控制面 | [重构路线图](docs/refactor/roadmap.md) |
+| 内网部署：打包、配置项、systemd/nginx、升级回滚与排障 | [内网部署指南](docs/deployment/intranet.md) |
 | Java 控制面的 Vue 前端 | [argus-web](services/argus-web/README.md) |
 | Langfuse Bridge 的接口契约与错误码 | [Bridge API](docs/langfuse-bridge-api.md) |
 | 产品职责、非目标、需求准入与近期验收 | [产品边界与需求准入](docs/product-boundaries.md) |

@@ -386,10 +386,14 @@ Dataset → Runner → Agent → Langfuse → Console → E2E
 | `docs/product-boundaries.md` | 产品、设计与开发 | 定位、权威状态、范围准入、保留/下沉/延期与近期验收 | 运行时能力或测试已通过的声明 |
 | `TECHNICAL_DESIGN.md` | 设计与开发 | 领域模型、状态机、API 设计的权威说明 | 快速上手 |
 | `deploy/langfuse/README.md` | 运维与开发 | i18n 镜像构建、发布与验收 | 全平台架构 |
+| `docs/deployment/intranet.md` | 运维与部署方 | 打包、配置项、systemd/nginx、升级回滚与排障 | 代码结构与开发规范 |
+| `deploy/intranet/` | 运维与部署方 | 可直接落盘的 env 模板、systemd 单元、nginx 配置 | 与代码不一致的"理想配置" |
 
 共同约定：
 
 - 详细 API 以 `docs/openapi.json` 为唯一事实来源，其他文档只引用不复制。
 - 文档中的命令、路径、端口与版本必须与仓库实测一致；不确定先运行再写。
 - 采用渐进式披露：入口文档给出结论与去处，细节留在对应专题文档，不在入口堆叠。
+- 改动端口、环境变量名或默认值时，MUST 同步 `docs/deployment/intranet.md` 与
+  `deploy/intranet/*`，并在 `scripts/package_release.sh` 产物里抽查一次（包内文档与模板同源）。
 - 改动任一份文档后，检查是否需要同步其他文档的链接与描述。

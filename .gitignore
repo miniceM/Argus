@@ -21,3 +21,5 @@ services/argus-java/target/
 services/argus-web/node_modules/
 services/argus-web/dist/
 services/argus-java/data/
+# package_release.sh 的产物目录（含 jar 与 tar.gz，不入库）
+/dist/

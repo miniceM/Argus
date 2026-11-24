@@ -38,6 +38,17 @@ public class ExecutionController {
         return execution.cancel(launchId);
     }
 
+    /**
+     * 只重跑失败项：成功条目保留，不重调 Agent。
+     *
+     * <p>与 `/execute` 分开的原因：从终态重跑不是"再执行一遍"，它必须保留已有成功证据。
+     */
+    @PostMapping("/retry-failed")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public Map<String, Object> retryFailed(@PathVariable String launchId) {
+        return execution.retryFailed(launchId);
+    }
+
     @GetMapping("/execution")
     public Map<String, Object> status(@PathVariable String launchId) {
         return execution.status(launchId);

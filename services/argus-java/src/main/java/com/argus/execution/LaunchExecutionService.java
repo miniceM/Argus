@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 执行编排的"入口半部"：把 Launch 变成队列里的待执行项，以及查询/取消。
@@ -80,6 +81,42 @@ public class LaunchExecutionService {
         result.put("launch_id", launchId);
         result.put("status", "QUEUED");
         result.put("items", items.size());
+        return result;
+    }
+
+    /**
+     * 只重跑失败项：成功条目与它们的评分原样保留，不重调 Agent。
+     *
+     * <p>允许的起点只有终态（COMPLETED / FAILED / PARTIAL_FAILED）——CANCELLED 属于"主动终止"，
+     * 需要的是恢复而不是重跑，语义不同，不能混用一个入口。
+     *
+     * <p>整个操作在一个事务里：终态 → QUEUED、清旧评分、失败项重置为 pending，
+     * 三者要么都生效，要么都不生效。否则会出现"任务已重入队但失败项还没重置"的空跑，
+     * 或"评分已删但没重跑"的证据缺失。
+     */
+    @Transactional
+    public Map<String, Object> retryFailed(String launchId) {
+        launches.findById(launchId).orElseThrow(
+                () -> ApiException.notFound("LAUNCH_NOT_FOUND", "Launch 不存在: " + launchId));
+
+        int failed = executions.countByStatus(launchId, "failed")
+                + executions.countByStatus(launchId, "timed_out");
+        if (failed == 0) {
+            throw ApiException.conflict("NO_FAILED_ITEMS", "该 Launch 没有失败条目可重跑");
+        }
+        if (executions.requeueLaunch(launchId) == 0) {
+            String status = executions.statusOf(launchId).orElse("UNKNOWN");
+            throw ApiException.conflict(
+                    "LAUNCH_NOT_RETRYABLE", "只有已完成/失败/部分失败的 Launch 可以重跑失败项，当前为 " + status);
+        }
+        int cleared = evaluations.deleteForFailedItems(launchId);
+        int requeued = executions.requeueFailedItems(launchId);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("launch_id", launchId);
+        result.put("status", "QUEUED");
+        result.put("items", requeued);
+        result.put("cleared_evaluations", cleared);
         return result;
     }
 

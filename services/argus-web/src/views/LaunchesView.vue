@@ -149,6 +149,27 @@ async function cancel() {
   }
 }
 
+/**
+ * 只重跑失败项：成功条目与它们的评分保留，不重调 Agent。
+ * 后端在一个事务里完成"终态 → QUEUED、清旧评分、失败项重置"。
+ */
+async function retryFailed() {
+  if (!detail.value) return;
+  error.value = null;
+  notice.value = null;
+  saving.value = true;
+  try {
+    await api.retryFailedLaunch(detail.value.id);
+    notice.value = "已重新入队失败项，正在轮询状态…";
+    await refreshExecution(detail.value.id);
+    launches.value = (await api.launches()).launches;
+  } catch (cause) {
+    error.value = describeError(cause);
+  } finally {
+    saving.value = false;
+  }
+}
+
 onUnmounted(stopPolling);
 
 onMounted(bootstrap);
@@ -267,6 +288,13 @@ onMounted(bootstrap);
           @click="cancel"
         >
           取消
+        </button>
+        <button
+          v-if="execution && execution.failed > 0 && ['COMPLETED', 'FAILED', 'PARTIAL_FAILED'].includes(execution.status)"
+          :disabled="saving"
+          @click="retryFailed"
+        >
+          重跑失败项（{{ execution.failed }}）
         </button>
       </div>
     </div>

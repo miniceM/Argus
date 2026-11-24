@@ -29,6 +29,7 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 | `POST /api/v1/evaluators/{id}/preview` | 用一段真实响应试算某指标（**不产生证据**） |
 | `POST /api/v1/experiment-launches/{id}/execute` | 触发执行（FROZEN → RUNNING，异步） |
 | `POST /api/v1/experiment-launches/{id}/cancel` | 取消（FROZEN 直接 CANCELLED；RUNNING 转 CANCELLING） |
+| `POST /api/v1/experiment-launches/{id}/retry-failed` | 只重跑失败项（成功条目与评分保留；终态才可重跑） |
 | `GET /api/v1/experiment-launches/{id}/execution` | 逐条执行状态、尝试次数、trace 与错误码 |
 
 ### 桥接端点（只读转发，Langfuse 交互全部在 A）
@@ -205,6 +206,29 @@ method / path / 请求体 / Content-Type / traceparent，以及失败重试次�
 认证场景不比凭据解析（存储/解密两侧形态不同），各用桩返回与真实落库相同形状的明文，
 只对拍"凭据 → 出站头"的拼接。比较所有非客户端默认头（含 `X-Api-Key` 等自定义名），
 不比 `User-Agent`、`Upgrade` 这类底层默认头——那些差异不是语义差异。
+
+### 出站调用的语义（改之前先看这张表）
+
+| 项 | 行为 | 与 Python 的关系 |
+|---|---|---|
+| 运行头 | `X-Eval-Launch-Id` / `X-Eval-Dataset-Item-Id` / `X-Eval-Agent-Version` / `Idempotency-Key: argus:<item_id>` | 一致（已对拍） |
+| 超时 | 非幂等**不重试**（超时不代表未执行）；显式 `is_idempotent=true` 才按 `max_retries` 重试 | 一致（已对拍） |
+| 5xx / 连接错误 | 退避 `min(2^(n-1), 5)` 秒 | 一致 |
+| 429 | 优先按 `Retry-After` 的**纯数字秒**退避；无该头则退回指数退避 | 一致（已对拍） |
+| 202 / 204 / 3xx | 一律 `INVALID_RESPONSE`，不重试 | 一致 |
+| 4xx（非 429） | 不重试 | 一致 |
+| `rate_limit_per_minute` | 单 JVM 60 秒滑窗，超限**阻塞等待**（不消费尝试次数） | **不一致**：Python 是跨进程 DB permit + 进程内滑窗，多副本时 Java 每个副本各自计数 |
+
+限流差异是已知边界，不要宣称等价；要跨副本一致需把计数放进数据库或在 Bridge 统一排队，属待评估项。
+
+### 重跑失败项（retry-failed）
+
+`POST /api/v1/experiment-launches/{id}/retry-failed`：
+
+- 只接受终态 `COMPLETED` / `FAILED` / `PARTIAL_FAILED`；`CANCELLED` 属于"主动终止"，要的是恢复而非重跑，不走这个入口。
+- 一个事务里完成：终态 → `QUEUED`（代际 +1、清空旧结论）→ 删除失败项的旧评分 → 失败项重置为 `pending`（attempt 计数清零、旧 Attempt 删除）。
+- 成功条目连同它们的评分原样保留，**不重调 Agent**；因此不会出现"为了重跑一条把全部重打一遍"。
+- 没有失败项时返回 `409 NO_FAILED_ITEMS`，避免空转入队。
 
 ### 结论的两个粒度（容易被"顺手统一"改错）
 

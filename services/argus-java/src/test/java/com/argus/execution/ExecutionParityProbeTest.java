@@ -44,7 +44,22 @@ class ExecutionParityProbeTest {
         cases.get("request_mapping").fields().forEachRemaining(
                 entry -> mapping.put(entry.getKey(), entry.getValue().asText()));
         double timeoutSeconds = cases.path("timeout_seconds").asDouble(10);
+        String timeoutOverride = System.getProperty("parity.timeout-seconds");
+        if (timeoutOverride != null && !timeoutOverride.isBlank()) {
+            timeoutSeconds = Double.parseDouble(timeoutOverride);
+        }
+        boolean idempotent = Boolean.parseBoolean(System.getProperty("parity.is-idempotent", "false"));
         int maxRetries = cases.path("max_retries").asInt(0);
+
+        // 运行头（X-Eval-* / Idempotency-Key）依赖执行项标识；由共享用例提供，两侧一致。
+        JsonNode itemCtx = cases.path("item_context");
+        String agentVersion = itemCtx.path("agent_version").asText(null);
+        AgentInvoker.ItemContext context = itemCtx.isMissingNode()
+                ? null
+                : new AgentInvoker.ItemContext(
+                        itemCtx.path("launch_id").asText(),
+                        itemCtx.path("item_id").asText(),
+                        itemCtx.path("dataset_item_id").asText());
 
         // 无认证场景：scheme=none 时不会触碰 CredentialService，可传 null。
         AgentInvoker invoker = new AgentInvoker(mapper, null);
@@ -54,9 +69,10 @@ class ExecutionParityProbeTest {
             String name = item.path("name").asText();
             JsonNode input = item.get("input");
             AgentInvoker.Profile profile = new AgentInvoker.Profile(
-                    baseUrl, "POST", mapping, null, null, null, List.of(), timeoutSeconds, maxRetries);
+                    baseUrl, "POST", mapping, null, null, null, List.of(),
+                    timeoutSeconds, maxRetries, agentVersion, idempotent, 0);
 
-            AgentInvoker.Outcome outcome = invoker.invoke(profile, input);
+            AgentInvoker.Outcome outcome = invoker.invoke(profile, input, context);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("name", name);
             row.put("success", outcome.success());

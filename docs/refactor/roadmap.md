@@ -398,7 +398,10 @@ Java 更保守，但语义错了 —— 而且两边给出不同结论，跨实�
 | Content-Type | 归一后比较，忽略 charset 参数 |
 | `traceparent` | 只校验格式 `00-<32hex>-<16hex>-01`，不比具体值（随机） |
 | 认证头 | **已覆盖**：bearer / basic / api_key（含/不含 prefix）与静态+凭据引用自定义头 |
+| 运行头 | **已覆盖**：`X-Eval-Launch-Id` / `X-Eval-Dataset-Item-Id` / `X-Eval-Agent-Version` / `Idempotency-Key` |
 | 自定义业务头 | 认证场景比较"全部非客户端默认头"（含 `X-Api-Key` 等任意名字） |
+| 超时 | **已覆盖**：非幂等只打一次，幂等按 `max_retries` 重试 |
+| 429 | **已覆盖**：按 `Retry-After` 纯数字秒退避，无该头退回指数退避 |
 
 **刻意不比的**：`User-Agent`、`Accept-Encoding`、`Upgrade`/`HTTP2-Settings`（JDK 明文
 HTTP/2 协商）这类底层客户端默认头——由 httpx 与 JDK 各自决定，不一致不代表语义差异。
@@ -414,21 +417,36 @@ Python 替换 `executor.CredentialService`），只对拍最终拼出的出站�
 
 | 场景 | 期望 | 结果 |
 |---|---|---|
-| 正常 200 | 3 条请求逐字段一致 | ✅ 一致 |
+| 正常 200 | 3 条请求逐字段一致（含运行头） | ✅ 一致 |
 | 持续 500 | 每条约 3 次尝试（`max_retries+1`） | ✅ 9 次 = 9 次 |
 | 返回 202 | 必须拒绝且**不重试** | ✅ 各 3 次（每条一次） |
 | 认证头（5 用例） | 逐头一致（含 basic UTF-8 base64） | ✅ 一致 |
+| 调用超时（非幂等） | 每条只打一次，两侧都 `TIMEOUT` | ✅ 3 = 3 |
+| 429 + `Retry-After` | 各 9 次尝试，间隔按远端建议 | ✅ 9 = 9 |
 
-**仍未覆盖**
+**仍未覆盖 / 已知差异**
 
-- 超时与 `Retry-After`：需要可控的慢响应端点。
-- `rate_limit_per_minute`：Python 有滑窗限流，Java 尚未实现（已在 todo）。
-- 幂等头（`Idempotency-Key`）：Python 有保留头清单，Java 未实现。
+- `rate_limit_per_minute`：Java 是**单 JVM** 60 秒滑窗（超限阻塞），Python 是跨进程 DB permit +
+  进程内滑窗。多副本部署时 Java 每个副本各自计数，**不能宣称等价**；要一致需把计数放进
+  数据库或在 Bridge 统一排队，属待评估项。对拍不覆盖（两侧窗口都是 60s，真等会毁掉门禁时长），
+  由 `MinuteRateLimiterTest` 用假时钟单测覆盖窗口语义。
+- 幂等超时重试（`is_idempotent=true` 时的 3 次尝试）只做 Java 单测，未进跨实现对拍——同样因为
+  每条要真等 1s 超时，场景 E 只覆盖了非幂等"不重试"这条更关键的安全语义。
 
-因此 `contract_status` 仍保持 `FROZEN_SEMANTICS_PENDING_EXECUTOR` —— 执行器存在，
-但"整代测量语义等价"还有上述缺口，不能凭部分对拍就宣称可发布。
+因此 `contract_status` 仍保持 `FROZEN_SEMANTICS_PENDING_EXECUTOR` —— 现在只剩"限流粒度"
+这一条实质差异，但它影响的是并发配额而不是单次调用的证据口径，是否据此升级需要单独判断。
 
 ---
+
+### 失败项重跑（2026-11-24）
+
+`POST /api/v1/experiment-launches/{id}/retry-failed` 补齐"跑挂了只能重建 Launch"的断点：
+
+- 起点限定终态（`COMPLETED` / `FAILED` / `PARTIAL_FAILED`）；`CANCELLED` 语义不同，不共用入口。
+- 一个事务内：终态 → `QUEUED`（代际 +1、清旧结论）→ 删失败项旧评分 → 失败项重置 `pending`
+  （attempt 清零、旧 Attempt 删除）。
+- 成功条目与评分保留，不重调 Agent；无失败项返回 `409 NO_FAILED_ITEMS`。
+- 前端 `/launches` 在终态且有失败项时出现「重跑失败项（n）」按钮。
 
 ### P5 · 收口
 

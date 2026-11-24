@@ -102,6 +102,22 @@ public class EvaluationRepository {
         return count == null ? 0 : count;
     }
 
+    /**
+     * 清理失败条目的旧评分：重跑失败项时，旧评分对应的是旧输出，
+     * 留着会让结论与证据不同源（新执行结果 + 旧评分）。
+     */
+    public int deleteForFailedItems(String launchId) {
+        return jdbc.update(
+                """
+                DELETE FROM evaluation_results
+                 WHERE launch_id = ?
+                   AND dataset_item_id IN (SELECT dataset_item_id FROM execution_items
+                                            WHERE launch_id = ? AND status IN ('failed', 'timed_out'))
+                """,
+                launchId,
+                launchId);
+    }
+
     private ResultRow map(ResultSet rs, int rowNum) throws SQLException {
         return new ResultRow(
                 rs.getString("id"),

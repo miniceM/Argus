@@ -137,7 +137,8 @@ public class ExecutionWorker {
             return;
         }
 
-        Outcome outcome = invoker.invoke(profile, input);
+        Outcome outcome = invoker.invoke(
+                profile, input, new AgentInvoker.ItemContext(item.launchId(), item.id(), item.datasetItemId()));
         for (AttemptOutcome attempt : outcome.attempts()) {
             executions.insertAttempt(new ExecutionRepository.AttemptRow(
                     UUID.randomUUID().toString(),
@@ -267,7 +268,10 @@ public class ExecutionWorker {
                 agent.get("http_auth") == null ? null : asMap(agent.get("http_auth")),
                 asListOfMaps(agent.get("http_headers")),
                 policy.get("timeout_seconds") instanceof Number number ? number.doubleValue() : 30.0,
-                policy.get("max_retries") instanceof Number number ? number.intValue() : 0);
+                policy.get("max_retries") instanceof Number number ? number.intValue() : 0,
+                agent.get("version") == null ? null : String.valueOf(agent.get("version")),
+                Boolean.TRUE.equals(agent.get("is_idempotent")),
+                policy.get("rate_limit_per_minute") instanceof Number number ? number.intValue() : 0);
     }
 
     private String readInput(ExecutionRepository.ItemRow item) {

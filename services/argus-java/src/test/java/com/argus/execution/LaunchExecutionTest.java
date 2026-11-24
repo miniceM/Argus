@@ -59,6 +59,9 @@ class LaunchExecutionTest {
 
     private HttpServer agent;
     private final List<String> receivedTraceparents = new CopyOnWriteArrayList<>();
+    /** 假 Agent 的应答状态：默认 200，重跑用例里先置 500 制造失败。 */
+    private final java.util.concurrent.atomic.AtomicInteger agentStatus =
+            new java.util.concurrent.atomic.AtomicInteger(200);
 
     @BeforeEach
     void setUp() throws Exception {
@@ -74,7 +77,7 @@ class LaunchExecutionTest {
             receivedTraceparents.add(exchange.getRequestHeaders().getFirst("traceparent"));
             byte[] body = "{\"reply\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, body.length);
+            exchange.sendResponseHeaders(agentStatus.get(), body.length);
             exchange.getResponseBody().write(body);
             exchange.close();
         });
@@ -172,6 +175,43 @@ class LaunchExecutionTest {
         mockMvc.perform(get("/api/v1/experiment-launches/" + launchId + "/execution"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(2));
+    }
+
+    @Test
+    @DisplayName("重跑失败项：成功条目保留、尝试记录重来、终态可再次入队")
+    void retriesFailedItemsOnly() throws Exception {
+        agentStatus.set(500);
+        String launchId = createLaunch("exec-retry");
+        mockMvc.perform(post("/api/v1/experiment-launches/" + launchId + "/execute"))
+                .andExpect(status().isAccepted());
+
+        JsonNode failed = awaitTerminal(launchId, "FAILED");
+        assertThat(failed.get("failed").asInt()).isEqualTo(2);
+
+        agentStatus.set(200);
+        mockMvc.perform(post("/api/v1/experiment-launches/" + launchId + "/retry-failed"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("QUEUED"))
+                .andExpect(jsonPath("$.items").value(2));
+
+        JsonNode done = awaitTerminal(launchId, "COMPLETED");
+        assertThat(done.get("succeeded").asInt()).isEqualTo(2);
+        assertThat(done.get("failed").asInt()).isZero();
+        // 尝试次数从 0 重新计：上一轮的 2 次（1 次原始 + 1 次重试）不能带进来。
+        assertThat(done.at("/items/0/attempts").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("没有失败项时拒绝重跑，避免空转入队")
+    void rejectsRetryWithoutFailedItems() throws Exception {
+        String launchId = createLaunch("exec-retry-none");
+        mockMvc.perform(post("/api/v1/experiment-launches/" + launchId + "/execute"))
+                .andExpect(status().isAccepted());
+        awaitTerminal(launchId, "COMPLETED");
+
+        mockMvc.perform(post("/api/v1/experiment-launches/" + launchId + "/retry-failed"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("NO_FAILED_ITEMS"));
     }
 
     // ---- 辅助 ----

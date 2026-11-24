@@ -109,6 +109,12 @@ export const api = {
     json<Record<string, unknown>>("/api/v1/experiment-launches/" + encode(id) + "/execute", "POST", {}),
   cancelLaunch: (id: string) =>
     json<Record<string, unknown>>("/api/v1/experiment-launches/" + encode(id) + "/cancel", "POST", {}),
+  retryFailedLaunch: (id: string) =>
+    json<Record<string, unknown>>(
+      "/api/v1/experiment-launches/" + encode(id) + "/retry-failed",
+      "POST",
+      {},
+    ),
   execution: (id: string) =>
     request<ExecutionStatus>("/api/v1/experiment-launches/" + encode(id) + "/execution"),
 };

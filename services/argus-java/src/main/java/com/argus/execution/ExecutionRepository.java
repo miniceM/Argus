@@ -127,6 +127,49 @@ public class ExecutionRepository {
         jdbc.update("DELETE FROM execution_items WHERE launch_id = ?", launchId);
     }
 
+    /**
+     * 终态 Launch → QUEUED，并递增代际、清空旧结论。
+     *
+     * <p>递增代际的理由与取消一致：任何上一轮迟到的写回都必须被判为过期，
+     * 不能把旧结果混进这一轮。只允许从终态进入，避免"跑到一半再来一次"。
+     */
+    public int requeueLaunch(String launchId) {
+        return jdbc.update(
+                """
+                UPDATE experiment_launches
+                   SET status = 'QUEUED', generation = generation + 1,
+                       quality_conclusion = 'unknown', quality_decision_json = NULL
+                 WHERE id = ? AND status IN ('COMPLETED', 'FAILED', 'PARTIAL_FAILED')
+                """,
+                launchId);
+    }
+
+    /**
+     * 把失败项重置为 pending，成功条目原样保留。
+     *
+     * <p>同时删除这些条目旧的 Attempt：不删会让新尝试的 {@code attempt_no} 与历史冲突，
+     * 审计时也分不清"上一轮的失败"和"这一轮的重试"。
+     */
+    public int requeueFailedItems(String launchId) {
+        jdbc.update(
+                """
+                DELETE FROM execution_attempts
+                 WHERE item_id IN (SELECT id FROM execution_items
+                                    WHERE launch_id = ? AND status IN ('failed', 'timed_out'))
+                """,
+                launchId);
+        return jdbc.update(
+                """
+                UPDATE execution_items
+                   SET status = 'pending', attempt_count = 0, error_code = NULL, error_message = NULL,
+                       output_json = NULL, trace_id = NULL, duration_ms = NULL,
+                       worker_id = NULL, lease_token = NULL, lease_expires_at = NULL,
+                       started_at = NULL, finished_at = NULL
+                 WHERE launch_id = ? AND status IN ('failed', 'timed_out')
+                """,
+                launchId);
+    }
+
     public void insertItem(ItemRow row) {
         jdbc.update(
                 """

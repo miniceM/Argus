@@ -2,9 +2,9 @@
 """执行层对拍：Java AgentInvoker 与 Python RemoteAgentExecutor 的真实出站请求。
 
 上一轮只对拍了"给定 output 之后"的评分与判定；这里补齐**请求是怎么发出去的**：
-请求体映射、`traceparent`、Content-Type、方法/路径，以及失败时的重试次数。
-本轮新增场景 D：**认证头构造**——bearer / basic / api_key 与静态/凭据引用 Header，
-验证两侧"凭据 → 出站头"的拼接语义一致。
+请求体映射、`traceparent`、运行头（`X-Eval-*` / `Idempotency-Key`）、Content-Type、
+方法/路径，以及失败时的重试次数与间隔语义。
+认证头构造（bearer / basic / api_key / 自定义头）见场景 D；超时与 429 见 E/F。
 
 做法：
 1. 起一个录制型 Agent，把收到的每个请求记下来；
@@ -12,13 +12,18 @@
 3. 清空记录，用 Python 的真实 executor 跑同一份输入；
 4. 逐请求比较。
 
-比较范围**刻意收窄**：只看 Argus 主动设置的头（Content-Type / traceparent / Authorization /
-自定义业务头），不比 `User-Agent`、`Accept-Encoding` 这类底层客户端默认头 —— 它们由 httpx
-与 JDK 各自决定，不一致不代表语义差异。`traceparent` 只校验格式，不比较具体值（值是随机的）。
+比较范围**刻意收窄**：只比 Argus 主动设置的头（Content-Type / traceparent / Authorization /
+`X-Eval-*` / `Idempotency-Key` / 自定义业务头），不比 `User-Agent`、`Accept-Encoding`、
+`Upgrade` 这类底层客户端默认头 —— 它们由 httpx 与 JDK 各自决定，不一致不代表语义差异。
+`traceparent` 只校验格式，不比较具体值（值是随机的）。
 
 认证场景不比凭据解析本身（存储/解密/启停两侧形态不同）：Java 存 username/password 自行
 base64，Python 的 token 对 basic 就是 base64 串。两侧都按各自的真实落库形状喂桩凭据，
 只对拍最终拼出的 Header。
+
+限流（`rate_limit_per_minute`）**不在本脚本对拍**：两侧的窗口都是 60 秒，真等一轮会让门禁
+不可用；Java 侧用假时钟单测覆盖（`MinuteRateLimiterTest`），且两侧粒度本就不同（Python 是
+跨进程 DB permit + 进程内滑窗，Java 是单 JVM 滑窗），详见 `MinuteRateLimiter` 注释。
 
 用法：
     python3 scripts/parity_execution.py
@@ -35,6 +40,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -60,8 +66,10 @@ CLIENT_DEFAULT_HEADERS = frozenset(
 class RecordingAgent:
     """录制型 Agent：记录请求，并按固定状态码回应。"""
 
-    def __init__(self, status: int = 200):
+    def __init__(self, status: int = 200, delay_seconds: float = 0.0, retry_after: str | None = None):
         self.status = status
+        self.delay_seconds = delay_seconds
+        self.retry_after = retry_after
         self.requests: list[dict[str, object]] = []
         agent = self
 
@@ -81,12 +89,23 @@ class RecordingAgent:
                         "body": body,
                     }
                 )
+                if agent.delay_seconds:
+                    time.sleep(agent.delay_seconds)
                 payload = json.dumps({"ok": True}).encode()
-                self.send_response(agent.status)
+                try:
+                    self.send_response(agent.status)
+                except (BrokenPipeError, ConnectionResetError):
+                    # 客户端已超时断开：请求已经记录过，不再回包。
+                    return
+                if agent.retry_after is not None:
+                    self.send_header("Retry-After", agent.retry_after)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
-                self.wfile.write(payload)
+                try:
+                    self.wfile.write(payload)
+                except (BrokenPipeError, ConnectionResetError):
+                    return
 
             def log_message(self, *args: object) -> None:
                 return
@@ -111,19 +130,22 @@ class RecordingAgent:
         return f"http://127.0.0.1:{self.port}/invoke"
 
 
-def run_java_probe(agent_url: str, output: Path) -> list[dict[str, object]]:
+def run_java_probe(agent_url: str, output: Path, timeout_seconds: float | None = None) -> list[dict[str, object]]:
     """跑 Java 探针。mvn 的退出码不可靠（探针会被 assume 跳过），改看输出文件。"""
     if output.exists():
         output.unlink()
+    command = [
+        "mvn", "-q", "test",
+        "-Dtest=ExecutionParityProbeTest",
+        "-DfailIfNoTests=false",
+        f"-Dparity.agent.url={agent_url}",
+        f"-Dparity.cases={CASES}",
+        f"-Dparity.output={output}",
+    ]
+    if timeout_seconds is not None:
+        command.append(f"-Dparity.timeout-seconds={timeout_seconds}")
     subprocess.run(
-        [
-            "mvn", "-q", "test",
-            "-Dtest=ExecutionParityProbeTest",
-            "-DfailIfNoTests=false",
-            f"-Dparity.agent.url={agent_url}",
-            f"-Dparity.cases={CASES}",
-            f"-Dparity.output={output}",
-        ],
+        command,
         cwd=JAVA_DIR,
         check=True,
         capture_output=True,
@@ -157,7 +179,13 @@ def run_java_auth_probe(agent_url: str, auth_output: Path) -> list[dict[str, obj
     return json.loads(auth_output.read_text())["results"]
 
 
-async def run_python_probe(agent_url: str, cases: dict[str, object]) -> list[dict[str, object]]:
+async def run_python_probe(
+    agent_url: str,
+    cases: dict[str, object],
+    *,
+    timeout_override: float | None = None,
+    idempotent: bool = False,
+) -> list[dict[str, object]]:
     try:
         from app.executor import RemoteAgentExecutor
         from app.registry import AgentVersionSpec, map_request
@@ -173,10 +201,11 @@ async def run_python_probe(agent_url: str, cases: dict[str, object]) -> list[dic
         version="v1",
         endpoint=agent_url,
         method="POST",
-        timeout_seconds=float(cases["timeout_seconds"]),
+        timeout_seconds=float(timeout_override or cases["timeout_seconds"]),
         max_retries=int(cases["max_retries"]),
         rate_limit_per_minute=600,
         request_mapping=mapping,
+        is_idempotent=idempotent,
     )
     executor = RemoteAgentExecutor(spec)
     await executor.prepare_credential()
@@ -184,8 +213,9 @@ async def run_python_probe(agent_url: str, cases: dict[str, object]) -> list[dic
     results: list[dict[str, object]] = []
     for case in cases["cases"]:
         payload = map_request(case["input"], mapping)
-        # 与 worker / execution 的正式生成方式一致：32 hex trace-id + 16 hex span-id。
-        traceparent = f"00-{uuid.uuid4().hex}-{uuid.uuid4().hex[:16]}-01"
+        # 与 worker 正式发请求时的头一致：traceparent + 三项 X-Eval-* + 幂等键。
+        headers = runtime_headers(cases)
+        headers["traceparent"] = f"00-{uuid.uuid4().hex}-{uuid.uuid4().hex[:16]}-01"
         # 用回调计尝试次数：失败时 invoke 会抛异常，拿不到 result.attempts，
         # 但"尝试了几次"恰恰是失败场景下最该比较的量。
         counter = {"attempts": 0}
@@ -195,7 +225,7 @@ async def run_python_probe(agent_url: str, cases: dict[str, object]) -> list[dic
 
         try:
             result = await executor.invoke(
-                payload, {"traceparent": traceparent}, on_attempt_end=on_attempt_end
+                payload, headers, on_attempt_end=on_attempt_end
             )
             results.append(
                 {
@@ -320,6 +350,43 @@ async def run_python_auth_probe(agent_url: str, cases: dict[str, object]) -> lis
         executor_mod.CredentialService = original_service  # type: ignore[assignment]
 
 
+def runtime_headers(cases: dict[str, object]) -> dict[str, str]:
+    """与 Java `ItemContext` 一致的四项运行头（即 Python worker 正式发送的同名头）。"""
+    ctx = cases.get("item_context") or {}
+    headers = {
+        "X-Eval-Launch-Id": str(ctx.get("launch_id", "")),
+        "X-Eval-Dataset-Item-Id": str(ctx.get("dataset_item_id", "")),
+        "Idempotency-Key": f"argus:{ctx.get('item_id', '')}",
+    }
+    if ctx.get("agent_version"):
+        headers["X-Eval-Agent-Version"] = str(ctx["agent_version"])
+    return headers
+
+
+def compare_header_sets(tag: str, left: dict, right: dict) -> list[str]:
+    """比较两侧"非客户端默认头"：traceparent 只校验格式，Content-Type 归一后比较。"""
+    problems: list[str] = []
+    left_headers = {k: v for k, v in (left or {}).items() if k not in CLIENT_DEFAULT_HEADERS}
+    right_headers = {k: v for k, v in (right or {}).items() if k not in CLIENT_DEFAULT_HEADERS}
+    for header in sorted(set(left_headers) | set(right_headers)):
+        left_value = left_headers.get(header)
+        right_value = right_headers.get(header)
+        if header == "traceparent":
+            for side, value in (("java", left_value), ("python", right_value)):
+                if not value or not TRACEPARENT.match(str(value)):
+                    problems.append(f"{tag} {side} traceparent 格式非法: {value!r}")
+            continue
+        if header == "content-type":
+            left_norm = str(left_value or "").split(";")[0].strip()
+            right_norm = str(right_value or "").split(";")[0].strip()
+            if left_norm != right_norm:
+                problems.append(f"{tag} content-type 不一致 java={left_value} python={right_value}")
+            continue
+        if left_value != right_value:
+            problems.append(f"{tag} {header} 不一致 java={left_value!r} python={right_value!r}")
+    return problems
+
+
 def compare_requests(java: list[dict[str, object]], python: list[dict[str, object]]) -> list[str]:
     problems: list[str] = []
     if len(java) != len(python):
@@ -337,23 +404,7 @@ def compare_requests(java: list[dict[str, object]], python: list[dict[str, objec
                 f"{tag} 请求体不一致\n    java  ={json.dumps(left['body'], ensure_ascii=False, sort_keys=True)}\n"
                 f"    python={json.dumps(right['body'], ensure_ascii=False, sort_keys=True)}"
             )
-        for header in COMPARED_HEADERS:
-            left_value = (left["headers"] or {}).get(header)  # type: ignore[union-attr]
-            right_value = (right["headers"] or {}).get(header)  # type: ignore[union-attr]
-            if header == "traceparent":
-                for side, value in (("java", left_value), ("python", right_value)):
-                    if not value or not TRACEPARENT.match(str(value)):
-                        problems.append(f"{tag} {side} traceparent 格式非法: {value!r}")
-                continue
-            if header == "content-type":
-                # 允许 charset 参数差异，语义都是 JSON。
-                left_norm = str(left_value or "").split(";")[0].strip()
-                right_norm = str(right_value or "").split(";")[0].strip()
-                if left_norm != right_norm:
-                    problems.append(f"{tag} content-type 不一致 java={left_value} python={right_value}")
-                continue
-            if left_value != right_value:
-                problems.append(f"{tag} {header} 不一致 java={left_value!r} python={right_value!r}")
+        problems += compare_header_sets(tag, left.get("headers") or {}, right.get("headers") or {})
     return problems
 
 
@@ -402,22 +453,7 @@ def compare_auth_scenario(
 
         left_headers = {k: v for k, v in (left["headers"] or {}).items() if k not in CLIENT_DEFAULT_HEADERS}
         right_headers = {k: v for k, v in (right["headers"] or {}).items() if k not in CLIENT_DEFAULT_HEADERS}
-        for header in sorted(set(left_headers) | set(right_headers)):
-            left_value = left_headers.get(header)
-            right_value = right_headers.get(header)
-            if header == "traceparent":
-                for side, value in (("java", left_value), ("python", right_value)):
-                    if not value or not TRACEPARENT.match(str(value)):
-                        problems.append(f"{name} {side} traceparent 格式非法: {value!r}")
-                continue
-            if header == "content-type":
-                left_norm = str(left_value or "").split(";")[0].strip()
-                right_norm = str(right_value or "").split(";")[0].strip()
-                if left_norm != right_norm:
-                    problems.append(f"{name} content-type 不一致 java={left_value} python={right_value}")
-                continue
-            if left_value != right_value:
-                problems.append(f"{name} {header} 不一致 java={left_value!r} python={right_value!r}")
+        problems += compare_header_sets(name, left_headers, right_headers)
     return problems
 
 
@@ -440,6 +476,13 @@ def main() -> int:
     print(f"  Java 发出 {len(java_requests)} 个请求，Python 发出 {len(python_requests)} 个")
     for index, request in enumerate(java_requests, start=1):
         print(f"    #{index} {request['method']} {request['path']} body={json.dumps(request['body'], ensure_ascii=False)}")
+    if java_requests:
+        shown = {
+            k: v
+            for k, v in java_requests[0]["headers"].items()
+            if k not in CLIENT_DEFAULT_HEADERS
+        }
+        print(f"    请求头（#1）: {json.dumps(shown, ensure_ascii=False)}")
     problems += compare_requests(java_requests, python_requests)
 
     print("\n== 场景 B：服务端持续 500（比较重试次数）==")
@@ -498,13 +541,66 @@ def main() -> int:
             python_auth_results,
         )
 
+    print("\n== 场景 E：调用超时（非幂等，必须不重试）==")
+    if args.skip_retry:
+        print("  跳过（--skip-retry）")
+    else:
+        # 远端起 2s 才回包，两侧 timeout 都压到 1s，确保必然超时。
+        with RecordingAgent(status=200, delay_seconds=2.0) as agent:
+            java_timeout = run_java_probe(
+                agent.url, Path("/tmp/argus-parity-java-timeout.json"), timeout_seconds=1.0
+            )
+            java_timeout_calls = len(agent.requests)
+            agent.reset()
+            python_timeout = asyncio.run(run_python_probe(agent.url, cases, timeout_override=1.0))
+            python_timeout_calls = len(agent.requests)
+        print(
+            f"  Java 调用 {java_timeout_calls} 次，Python 调用 {python_timeout_calls} 次"
+            f"（非幂等：每条只打一次，共 {len(cases['cases'])}）"
+        )
+        # 超时不代表未执行：非幂等调用重试可能造成重复副作用，两侧都必须只打一次。
+        if java_timeout_calls != len(cases["cases"]):
+            problems.append(
+                f"Java 对超时重试了：调用 {java_timeout_calls} 次，应为 {len(cases['cases'])}"
+            )
+        if python_timeout_calls != len(cases["cases"]):
+            problems.append(
+                f"Python 对超时重试了：调用 {python_timeout_calls} 次，应为 {len(cases['cases'])}"
+            )
+        problems += compare_attempts(java_timeout, python_timeout)
+        for row in java_timeout:
+            print(f"    {row['name']}: java success={row['success']} code={row['error_code']}")
+
+    print("\n== 场景 F：429 + Retry-After（按远端建议的间隔重试）==")
+    if args.skip_retry:
+        print("  跳过（--skip-retry）")
+    else:
+        with RecordingAgent(status=429, retry_after="1") as agent:
+            java_429 = run_java_probe(agent.url, Path("/tmp/argus-parity-java-429.json"))
+            java_429_calls = len(agent.requests)
+            agent.reset()
+            python_429 = asyncio.run(run_python_probe(agent.url, cases))
+            python_429_calls = len(agent.requests)
+        expected = len(cases["cases"]) * (int(cases["max_retries"]) + 1)
+        print(
+            f"  Java 调用 {java_429_calls} 次，Python 调用 {python_429_calls} 次"
+            f"（每条 max_retries+1 = {expected // len(cases['cases'])} 次，共 {expected}）"
+        )
+        if java_429_calls != expected:
+            problems.append(f"Java 429 调用 {java_429_calls} 次，应为 {expected}")
+        if python_429_calls != expected:
+            problems.append(f"Python 429 调用 {python_429_calls} 次，应为 {expected}")
+        problems += compare_attempts(java_429, python_429)
+        for row in java_429:
+            print(f"    {row['name']}: java success={row['success']} code={row['error_code']}")
+
     print("")
     if problems:
         print(f"发现 {len(problems)} 项差异：")
         for problem in problems:
             print(f"  - {problem}")
         return 2
-    print("结论：请求形状、重试行为与认证头构造一致。")
+    print("结论：请求形状、重试行为、认证头与运行头构造一致。")
     return 0
 
 

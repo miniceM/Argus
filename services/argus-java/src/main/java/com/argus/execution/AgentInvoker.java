@@ -19,6 +19,8 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -57,7 +59,40 @@ public class AgentInvoker {
             Map<String, Object> httpAuth,
             List<Map<String, Object>> httpHeaders,
             double timeoutSeconds,
-            int maxRetries) {
+            int maxRetries,
+            String agentVersion,
+            boolean isIdempotent,
+            int rateLimitPerMinute) {
+
+        /** 兼容旧调用：未声明执行策略时按"非幂等、不限流"处理。 */
+        public Profile(
+                String endpoint,
+                String method,
+                Map<String, String> requestMapping,
+                Map<String, Object> responseMapping,
+                String credentialId,
+                Map<String, Object> httpAuth,
+                List<Map<String, Object>> httpHeaders,
+                double timeoutSeconds,
+                int maxRetries) {
+            this(endpoint, method, requestMapping, responseMapping, credentialId, httpAuth, httpHeaders,
+                    timeoutSeconds, maxRetries, null, false, 0);
+        }
+    }
+
+    /**
+     * 单条执行项的运行上下文：用于构造 {@code X-Eval-*} 与 {@code Idempotency-Key} 头。
+     *
+     * <p>这些头属于"同一条执行项"的事实，不属于 Manifest 级参数，所以单独传，
+     * 避免把每项都要变的标识塞进按 Launch 缓存的 Profile。
+     */
+    public record ItemContext(String launchId, String itemId, String datasetItemId) {
+    }
+
+    /** 可注入的休眠器：正式运行用 {@link Thread#sleep}，测试可传空实现跳过退避。 */
+    @FunctionalInterface
+    public interface Sleeper {
+        void sleep(long millis) throws InterruptedException;
     }
 
     public record AttemptOutcome(
@@ -84,15 +119,25 @@ public class AgentInvoker {
 
     private final ObjectMapper mapper;
     private final CredentialService credentials;
+    private final Sleeper sleeper;
+    private final Map<String, MinuteRateLimiter> limiters = new ConcurrentHashMap<>();
     private final SecureRandom random = new SecureRandom();
     private final HttpClient client = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NEVER)
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
+    /** 容器入口：显式标注，避免与测试用的三参构造器让 Spring 无法判断该用哪个。 */
+    @Autowired
     public AgentInvoker(ObjectMapper mapper, CredentialService credentials) {
+        this(mapper, credentials, Thread::sleep);
+    }
+
+    /** 测试入口：注入休眠器，避免退避等待拖慢用例。 */
+    AgentInvoker(ObjectMapper mapper, CredentialService credentials, Sleeper sleeper) {
         this.mapper = mapper;
         this.credentials = credentials;
+        this.sleeper = sleeper;
     }
 
     /**
@@ -102,6 +147,17 @@ public class AgentInvoker {
      * @param input   DatasetItem.input（不包含 expected_output，避免泄题）
      */
     public Outcome invoke(Profile profile, JsonNode input) {
+        return invoke(profile, input, null);
+    }
+
+    /**
+     * 带执行项上下文的调用：额外传播 {@code X-Eval-*} 与 {@code Idempotency-Key}。
+     *
+     * <p>与 Python worker 一致的四项：Launch、DatasetItem、AgentVersion 与
+     * {@code argus:<item_id>} 幂等键——远端 Agent 若按幂等键去重，缺了这些头就无法与
+     * Python 代行为对齐。
+     */
+    public Outcome invoke(Profile profile, JsonNode input, ItemContext context) {
         String traceId = hex(16);
         String spanId = hex(8);
         String traceparent = "00-" + traceId + "-" + spanId + "-01";
@@ -110,7 +166,7 @@ public class AgentInvoker {
         Map<String, String> headers;
         try {
             payload = buildPayload(profile.requestMapping(), input);
-            headers = buildHeaders(profile, traceparent);
+            headers = buildHeaders(profile, traceparent, context);
         } catch (ApiException e) {
             return new Outcome(false, null, e.code(), e.getMessage(), null, 0, traceId, List.of());
         }
@@ -125,7 +181,9 @@ public class AgentInvoker {
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             OffsetDateTime startedAt = OffsetDateTime.now(ZoneOffset.UTC);
             long start = System.nanoTime();
+            Integer retryAfterSeconds = null;
             try {
+                acquireRatePermit(profile);
                 HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(profile.endpoint()))
                         .timeout(Duration.ofMillis((long) (profile.timeoutSeconds() * 1000)))
                         .header("Content-Type", "application/json");
@@ -148,6 +206,9 @@ public class AgentInvoker {
                     lastCode = CODE_RATE_LIMITED;
                     lastMessage = "远端限流（HTTP 429）";
                     attempts.add(attempt(attempt, "failed", status, lastCode, durationMs, traceparent, startedAt));
+                    // 与 Python 一致：Retry-After 只认纯数字秒；日期格式忽略，退回指数退避。
+                    retryAfterSeconds = parseRetryAfterSeconds(
+                            response.headers().firstValue("retry-after").orElse(null));
                 } else if (status >= 500) {
                     lastCode = CODE_HTTP_ERROR;
                     lastMessage = "远端错误（HTTP " + status + "）";
@@ -174,10 +235,21 @@ public class AgentInvoker {
                 lastCode = CODE_TIMEOUT;
                 lastMessage = "调用超时（" + profile.timeoutSeconds() + "s）";
                 attempts.add(attempt(attempt, "timed_out", null, lastCode, elapsedMs(start), traceparent, startedAt));
+                // 与 Python 一致：超时不代表未执行。非幂等调用重试可能造成重复副作用，
+                // 只有显式声明 is_idempotent 才重试。
+                if (!profile.isIdempotent()) {
+                    break;
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 lastCode = CODE_NETWORK;
                 lastMessage = "调用被中断";
+                attempts.add(attempt(attempt, "failed", null, lastCode, elapsedMs(start), traceparent, startedAt));
+                break;
+            } catch (IllegalStateException e) {
+                // 限流等待被中断（取消/关停），按网络错误归类且不再重试。
+                lastCode = CODE_NETWORK;
+                lastMessage = "调用被中断: " + e.getMessage();
                 attempts.add(attempt(attempt, "failed", null, lastCode, elapsedMs(start), traceparent, startedAt));
                 break;
             } catch (Exception e) {
@@ -187,7 +259,7 @@ public class AgentInvoker {
             }
 
             if (attempt < maxAttempts) {
-                sleepBackoff(attempt);
+                sleepBackoff(attempt, retryAfterSeconds);
             }
         }
         return new Outcome(
@@ -223,9 +295,18 @@ public class AgentInvoker {
         return current;
     }
 
-    private Map<String, String> buildHeaders(Profile profile, String traceparent) {
+    private Map<String, String> buildHeaders(Profile profile, String traceparent, ItemContext context) {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("traceparent", traceparent);
+        // 运行头与 Python worker 一致：远端若按这些头做关联或幂等去重，缺一个就少一份证据。
+        if (context != null) {
+            headers.put("X-Eval-Launch-Id", context.launchId());
+            headers.put("X-Eval-Dataset-Item-Id", context.datasetItemId());
+            headers.put("Idempotency-Key", "argus:" + context.itemId());
+            if (profile.agentVersion() != null && !profile.agentVersion().isBlank()) {
+                headers.put("X-Eval-Agent-Version", profile.agentVersion());
+            }
+        }
 
         String scheme = profile.httpAuth() == null
                 ? (profile.credentialId() == null ? "none" : "bearer")
@@ -308,12 +389,56 @@ public class AgentInvoker {
         return new AttemptOutcome(no, status, httpStatus, code, durationMs, traceparent, start, OffsetDateTime.now(ZoneOffset.UTC));
     }
 
-    private void sleepBackoff(int attempt) {
+    /**
+     * 退避与 Python 一致：5xx / 连接错误按 {@code min(2^(attempt-1), 5)} 秒；429 优先用
+     * {@code Retry-After} 的秒数（只认纯数字，与 Python 的 {@code isdigit} 判断一致）。
+     *
+     * <p>{@code Retry-After} 不设上限：远端要等多久就等多久，但受单次调用 timeout 之外没有
+     * 额外保护——若需要，应由部署侧限制远端可控值，而不是在这里悄悄改语义。
+     */
+    private void sleepBackoff(int attempt, Integer retryAfterSeconds) {
+        long millis = retryAfterSeconds != null
+                ? retryAfterSeconds * 1000L
+                : Math.min(1L << Math.min(attempt - 1, 10), 5) * 1000L;
         try {
-            Thread.sleep(Math.min(1000L, 100L * attempt));
+            sleeper.sleep(millis);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** {@code Retry-After} 只认纯数字秒；HTTP-date 形式与 Python 一致地忽略。 */
+    static Integer parseRetryAfterSeconds(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String cleaned = raw.trim();
+        if (cleaned.isEmpty() || !cleaned.chars().allMatch(Character::isDigit)) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(cleaned);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 每分钟配额：按 Agent 版本（缺省用 endpoint）分桶，超出时阻塞等待窗口。
+     *
+     * <p>与 Python 的差异见 {@link MinuteRateLimiter}：这里是单 JVM 滑窗，多副本各自计数。
+     */
+    private void acquireRatePermit(Profile profile) {
+        if (profile.rateLimitPerMinute() <= 0) {
+            return;
+        }
+        String key = profile.agentVersion() == null || profile.agentVersion().isBlank()
+                ? profile.endpoint()
+                : profile.agentVersion();
+        limiters.computeIfAbsent(
+                key,
+                ignored -> new MinuteRateLimiter(profile.rateLimitPerMinute(), System::currentTimeMillis, sleeper))
+                .acquire();
     }
 
     private String hex(int bytes) {

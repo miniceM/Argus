@@ -404,7 +404,11 @@ onMounted(bootstrap);
       新增证据不足 {{ comparison.summary.newly_unknown.length }} 条
     </p>
     <p v-if="comparison.launches.every((launch) => !launch.experiment_url)" class="muted">
-      Langfuse 对比详情：暂不可跳转——Java 侧尚未把执行同步为 dataset run，没有 run id 可拼链接。
+      Langfuse 对比详情：{{
+        comparison.launches.some((launch) => launch.experiment_sync === "TRACES_ONLY")
+          ? "当前 Langfuse 已移除 dataset run 接口（v4），trace 已同步但没有详情页可跳。"
+          : "尚未同步到 Langfuse，可在评测详情里触发同步。"
+      }}
     </p>
     <table>
       <thead>
@@ -512,9 +516,12 @@ onMounted(bootstrap);
         <span v-if="execution.langfuse.dataset_url">
           · <a :href="execution.langfuse.dataset_url" target="_blank" rel="noreferrer">本轮数据集</a>
         </span>
+        <span v-if="execution.langfuse.experiment_url" class="muted">
+          · <a :href="execution.langfuse.experiment_url" target="_blank" rel="noreferrer">对比详情（dataset run）</a>
+        </span>
         <span class="muted">
-          （数据集按 ID 拼链；trace 链接仅在被测 Agent 已上报该 trace 时有效。
-          对比详情需先把执行同步为 Langfuse dataset run，当前未实现。）
+          （{{ execution.langfuse.experiment_note
+            ?? "数据集按 ID 拼链；trace 链接仅在被测 Agent 已上报该 trace 时有效。" }}）
         </span>
       </p>
       <table>

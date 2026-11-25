@@ -222,6 +222,39 @@ snapshot_digest = hex(sha256(canonical.encode("utf-8")))
 
 **刻意不返回 `input` / `output`**：业务载荷不穿过桥接层，需要时按需单开端点并评估脱敏。
 
+### 3.7.1 `POST /api/v1/dataset-runs`
+
+把一次评测同步为 Langfuse Dataset Run：先按给定 `trace_id` 写 trace，再建 dataset run item，
+最后反查 `run_id` 并返回可直接拼接的路径。
+
+```json
+{
+  "dataset_name": "argus-java-smoke",
+  "run_name": "argus-eef5e804-d08",
+  "description": "Argus 评测 · ...",
+  "environment": "poc",
+  "metadata": {"launch_id": "..."},
+  "items": [
+    {"dataset_item_id": "item-1", "trace_id": "<32 hex>", "name": "item-1",
+     "input": {}, "output": {}, "metadata": {"conclusion": "pass"}}
+  ]
+}
+```
+
+响应：
+
+```json
+{"accepted": true, "sync_mode": "DATASET_RUN", "run_name": "...", "run_id": "run-1",
+ "dataset_id": "ds-id", "run_url_path": "/project/<pid>/datasets/<ds>/runs/<run>",
+ "traces": 4, "items_linked": 4, "items_skipped": 0, "items_failed": 0}
+```
+
+- `sync_mode=TRACES_ONLY` + `unsupported_reason=LANGFUSE_V3_API_REMOVED`：该 Langfuse 已移除
+  v3 的 run 查询接口（Cloud v4），trace 与 run item 仍写入成功，但**没有 run_id 可拼详情页**。
+  自建 v3 不受影响。
+- 重复提交同一条目会被上游拒绝并计入 `items_skipped`，重试不会产生重复证据。
+- `trace_id` 必须沿用执行时的那一个（Java 侧 `traceparent`），否则运行条目与执行明细对不上。
+
 ### 3.7 `POST /api/v1/otlp/projections`
 
 Bridge 是**唯一**向 Langfuse 发 OTLP 的出口。此端点只做鉴权与状态映射，不解析、不重写、不记录载荷内容。

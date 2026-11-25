@@ -23,6 +23,10 @@ argus:
     timeout: ${ARGUS_BRIDGE_TIMEOUT:10s}
   # 凭据信封密钥（base64 的 32 字节）。不配置时凭据接口返回 503，不会明文落库。
   credential-key: ${ARGUS_CREDENTIAL_KEY:}
+  # 评测结束后同步为 Langfuse Dataset Run（对比详情页需要 run_id）。
+  # 失败不影响评测结论，可随后手动 POST .../langfuse-sync 重试。
+  langfuse:
+    sync-enabled: ${ARGUS_LANGFUSE_SYNC_ENABLED:true}
   worker:
     # 租约队列执行器：进程内轮询，多实例靠条件更新抢任务，崩溃靠租约过期接管。
     enabled: ${ARGUS_WORKER_ENABLED:true}

@@ -17,7 +17,12 @@ public class BridgeClientConfig {
 
     @Bean
     public RestClient langfuseBridgeRestClient(BridgeProperties properties, RestClient.Builder builder) {
-        HttpClient http = HttpClient.newBuilder().connectTimeout(properties.timeout()).build();
+        // 固定 HTTP/1.1：JDK 对明文地址默认尝试 h2c，uvicorn 会判成非法请求（400）。
+        // 与 AgentInvoker 同一条坑，见 task/smoke-fullchain.md。
+        HttpClient http = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(properties.timeout())
+                .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(properties.timeout());
         return builder.baseUrl(properties.baseUrl()).requestFactory(factory).build();

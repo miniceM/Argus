@@ -1,5 +1,6 @@
 package com.argus.execution;
 
+import com.argus.bridge.LangfuseLinkService;
 import com.argus.common.ApiException;
 import com.argus.launch.LaunchRepository;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -38,16 +39,19 @@ public class LaunchComparisonService {
     private final LaunchRepository launches;
     private final LaunchExecutionService execution;
     private final BaselineService baselines;
+    private final LangfuseLinkService links;
     private final ObjectMapper mapper;
 
     public LaunchComparisonService(
             LaunchRepository launches,
             LaunchExecutionService execution,
             BaselineService baselines,
+            LangfuseLinkService links,
             ObjectMapper mapper) {
         this.launches = launches;
         this.execution = execution;
         this.baselines = baselines;
+        this.links = links;
         this.mapper = mapper;
     }
 
@@ -236,9 +240,17 @@ public class LaunchComparisonService {
             numericByEvaluator.forEach((evaluatorId, values) ->
                     means.put(evaluatorId, round(values.stream().mapToDouble(Double::doubleValue).average().orElse(0))));
             block.put("score_means", means);
-            // 对比详情页需要 Langfuse dataset run id；Java 侧尚未同步，显式标明而不是给假链接。
-            block.put("experiment_url", null);
-            block.put("experiment_sync", "NOT_SYNCED");
+            // 对比详情链接：只有已同步出 run 的轮次才有；未同步就明确 null，不给假链接。
+            String runPath = status.get("langfuse_run_path") == null
+                    ? null
+                    : String.valueOf(status.get("langfuse_run_path"));
+            LangfuseLinkService.Links resolved = links.links();
+            block.put("experiment_url", resolved == null || runPath == null ? null : resolved.baseUrl() + runPath);
+            String syncMode = status.get("langfuse_sync_mode") == null
+                    ? null
+                    : String.valueOf(status.get("langfuse_sync_mode"));
+            block.put("experiment_sync",
+                    runPath != null ? "SYNCED" : (syncMode == null ? "NOT_SYNCED" : syncMode));
             launchBlocks.add(block);
             cellsByLaunch.add(byItem);
         }

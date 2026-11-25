@@ -147,3 +147,9 @@ CREATE TABLE IF NOT EXISTS agent_baselines (
     updated_at  TIMESTAMP(6) WITH TIME ZONE NOT NULL,
     PRIMARY KEY (agent_id, environment)
 );
+
+-- Langfuse Dataset Run 同步结果：只存 id/路径，完整 URL 在读取时用当前 base_url 拼。
+ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_run_id VARCHAR(64);
+ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_run_path VARCHAR(1024);
+
+ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_sync_mode VARCHAR(32);

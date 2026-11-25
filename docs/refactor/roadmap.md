@@ -465,11 +465,12 @@ Python 版的"同一 Agent 多次评测横评 + 跳 Langfuse 看详情"，在 Ja
 **与 Python 的差距（明确不宣称等价）**：
 - Python 有 Agent 级 `langfuse_connection`（多项目绑定）；Java 只有 Bridge 单项目 → 深链是单项目口径。
 - Python 有 `/comparison` 与逐用例对比接口、Release Gate；Java 只有临时选中对比 + 固化基线。
-- Python 会把执行同步成 Langfuse dataset run（trace + run item），因此能给
-  `/project/{pid}/datasets/{dataset_id}/runs/{run_id}` 的"对比详情"链接；Java **没有同步层**，
-  所以 `experiment_url` 恒为 null、`experiment_sync=NOT_SYNCED`。要做这一步，需要
-  ① Bridge 增加 dataset-run 写入端点；② Java 在执行结束后把 item 的 trace/结论推过去；
-  ③ 解析 run id 后拼链。属于 P4-b-2 的前置子项。
+- **执行同步（2026-11-25 已补）**：Bridge 新增 `POST /api/v1/dataset-runs`，
+  按执行时的 `trace_id` 写 trace + dataset run item；Java 在收口时自动同步并落
+  `langfuse_run_id/path/sync_mode`。自建 v3 可拿到 `run_id` 并给出对比详情链接；
+  Cloud v4 已下线 run 查询接口（410），退化为 `TRACES_ONLY`（仅 trace，无可跳详情页）。
+- **仍缺**：Cloud v4 的 experiment 视图需要给 trace 打 `langfuse.experiment.*` 属性
+  （v4 用 experiment 取代 dataset run）；在自建 v3 上不受影响。
 
 ### P5 · 收口
 

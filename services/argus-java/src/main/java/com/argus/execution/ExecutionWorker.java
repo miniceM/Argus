@@ -44,6 +44,7 @@ public class ExecutionWorker {
     private final LaunchRepository launches;
     private final AgentInvoker invoker;
     private final LaunchScoringService scoring;
+    private final LangfuseSyncService langfuseSync;
     private final ObjectMapper mapper;
 
     private final boolean enabled;
@@ -63,6 +64,7 @@ public class ExecutionWorker {
             LaunchRepository launches,
             AgentInvoker invoker,
             LaunchScoringService scoring,
+            LangfuseSyncService langfuseSync,
             ObjectMapper mapper,
             @Value("${argus.worker.enabled:true}") boolean enabled,
             @Value("${argus.worker.lease-seconds:120}") int leaseSeconds,
@@ -72,6 +74,7 @@ public class ExecutionWorker {
         this.launches = launches;
         this.invoker = invoker;
         this.scoring = scoring;
+        this.langfuseSync = langfuseSync;
         this.mapper = mapper;
         this.enabled = enabled;
         this.leaseSeconds = Math.max(30, leaseSeconds);
@@ -234,6 +237,12 @@ public class ExecutionWorker {
             } catch (Exception e) {
                 // 判定失败不能把已完成的执行改回去；记录后保持结论为 unknown。
                 log.error("Launch {} 质量判定失败", launchId, e);
+            }
+            try {
+                // 同步到 Langfuse 是"锦上添花"：失败只记日志，绝不影响已经落库的评测结论。
+                langfuseSync.sync(launchId, false);
+            } catch (Exception e) {
+                log.warn("Launch {} 同步 Langfuse 失败（可稍后手动重试）: {}", launchId, e.getMessage());
             }
             plans.remove(launchId);
             manifests.remove(launchId);

@@ -75,6 +75,32 @@ public class LaunchRepository {
         return jdbc.query("SELECT * FROM experiment_launches WHERE id = ?", this::map, id).stream().findFirst();
     }
 
+    /** Langfuse Dataset Run 同步结果（无同步时为 empty）。 */
+    public record LangfuseRun(String runId, String runPath, String syncMode) {
+    }
+
+    public Optional<LangfuseRun> langfuseRun(String launchId) {
+        return jdbc.query(
+                        "SELECT langfuse_run_id, langfuse_run_path, langfuse_sync_mode FROM experiment_launches WHERE id = ?",
+                        (rs, rowNum) -> new LangfuseRun(rs.getString(1), rs.getString(2), rs.getString(3)),
+                        launchId)
+                .stream()
+                .filter(run -> (run.runId() != null && !run.runId().isBlank())
+                        || (run.syncMode() != null && !run.syncMode().isBlank()))
+                .findFirst();
+    }
+
+    /** 记录同步结果；`runId` 为空表示只写入了 trace（无 run 可跳）。 */
+    public int updateLangfuseRun(String launchId, String runId, String runPath, String syncMode) {
+        return jdbc.update(
+                "UPDATE experiment_launches SET langfuse_run_id = ?, langfuse_run_path = ?, "
+                        + "langfuse_sync_mode = ? WHERE id = ?",
+                runId,
+                runPath,
+                syncMode,
+                launchId);
+    }
+
     public Optional<LaunchRow> findByIdempotencyKey(String key) {
         return jdbc
                 .query("SELECT * FROM experiment_launches WHERE idempotency_key = ?", this::map, key)

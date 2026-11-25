@@ -203,7 +203,9 @@ export interface ExecutionStatus {
     dataset_url: string | null;
     /** 对比详情需要 dataset run id；Java 侧未同步时为 null */
     experiment_url: string | null;
-    experiment_sync: "NOT_SYNCED" | "SYNCED";
+    /** SYNCED / TRACES_ONLY（Langfuse v4 移除 run 接口）/ NOT_SYNCED */
+    experiment_sync: string;
+    experiment_note?: string | null;
   } | null;
 }
 

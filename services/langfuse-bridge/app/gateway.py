@@ -120,6 +120,12 @@ class LangfuseGateway:
                 pass
             self._client = None
 
+    def write_dataset_run(self, request: Any):
+        """把一次评测写成 Langfuse Dataset Run（含按给定 trace_id 生成 trace）。"""
+        from .dataset_runs import write_dataset_run
+
+        return write_dataset_run(self._settings, self._lf(), request)
+
     # ---- 读取能力 ----
 
     def verify(self) -> ConnectionResponse:

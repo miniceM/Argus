@@ -191,6 +191,11 @@ public class LaunchExecutionService {
         result.put("pending", executions.countByStatus(launchId, "pending"));
         result.put("evaluation_count", evaluations.countByLaunch(launchId));
         result.put("quality_conclusion", launch.qualityConclusion());
+        launches.langfuseRun(launchId).ifPresent(run -> {
+            result.put("langfuse_run_id", run.runId());
+            result.put("langfuse_run_path", run.runPath());
+            result.put("langfuse_sync_mode", run.syncMode());
+        });
         result.put("quality_decision", launches.qualityDecisionOf(launchId)
                 .map(this::readJson)
                 .orElse(null));

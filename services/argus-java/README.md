@@ -271,6 +271,21 @@ method / path / 请求体 / Content-Type / traceparent，以及失败重试次�
 > 才能拿到 `run_id`。Java 侧尚未实现该同步，`langfuse.experiment_url` 固定为 `null`、
 > `experiment_sync=NOT_SYNCED`；前端也据此显示"暂不可跳转"，不给假链接。
 
+### 同步到 Langfuse（对比详情页）
+
+评测收口后，worker 会调用 `LangfuseSyncService`：把每条用例按**执行时的 trace_id** 写成
+trace，并挂成 Langfuse dataset run item，run 名与 Python 一致（`argus-<launchId 前 12 位>`）。
+
+- 自动同步在 `finalizeLaunches` 里做，**失败只记日志**，不影响结论（结论只由本地证据决定）。
+- 手动重试：`POST /api/v1/experiment-launches/{id}/langfuse-sync?force=true`。
+- 关闭：`ARGUS_LANGFUSE_SYNC_ENABLED=false`。
+- 结果存 `langfuse_run_id` / `langfuse_run_path` / `langfuse_sync_mode`，详情与横评据此给链接。
+
+**两种 Langfuse 的能力差异（必须知道）**：
+- 自建 v3：能拿到 `run_id` → 详情页给 `experiment_url`（`/datasets/{dataset_id}/runs/{run_id}`）。
+- Cloud v4：`GET /datasets/{name}/runs` 已下线（410），只能写 trace 与 run item，
+  `langfuse.experiment_sync=TRACES_ONLY`，页面明确写"没有对比详情页可跳"，不给假链接。
+
 ### 结论的两个粒度（容易被"顺手统一"改错）
 
 | 粒度 | 优先级 |

@@ -13,6 +13,8 @@ from .gateway import BRIDGE_VERSION, BridgeError, LangfuseGateway
 from .models import (
     CandidateList,
     ConnectionResponse,
+    DatasetRunRequest,
+    DatasetRunResponse,
     DatasetSnapshot,
     ErrorBody,
     ErrorResponse,
@@ -165,3 +167,20 @@ def otlp_projection(
     """bridge 只转发，不解析也不重写载荷；鉴权与状态映射由 gateway 完成。"""
     upstream_status = gateway.post_otlp(payload)
     return {"accepted": True, "upstream_status": upstream_status}
+
+
+@app.post(
+    "/api/v1/dataset-runs",
+    response_model=DatasetRunResponse,
+    status_code=201,
+    summary="把一次评测同步为 Langfuse Dataset Run（用于对比详情页）",
+)
+def create_dataset_run(
+    request: DatasetRunRequest,
+    gateway: LangfuseGateway = Depends(get_gateway),
+) -> DatasetRunResponse:
+    """按给定 trace_id 写 trace，再建 dataset run item，最后返回可直接拼接的 run 路径。
+
+    幂等：同一条目重复提交会被上游拒绝并计入 `items_skipped`，重试同步不会产生重复证据。
+    """
+    return gateway.write_dataset_run(request)

@@ -47,16 +47,24 @@ public class LangfuseLinkService {
             return baseUrl + "/project/" + projectId + "/datasets/" + encoded;
         }
 
-        public Map<String, Object> block(String datasetId) {
+        /**
+         * @param runPath Bridge 返回的 run 相对路径（`/project/{pid}/datasets/{id}/runs/{run}`），
+         *                未同步时为 null —— 此时不给链接，而不是给一个假地址。
+         */
+        public Map<String, Object> block(String datasetId, String runPath, String syncMode) {
+            boolean hasRun = runPath != null && !runPath.isBlank();
             Map<String, Object> block = new LinkedHashMap<>();
             block.put("base_url", baseUrl);
             block.put("project_id", projectId);
             block.put("project_url", baseUrl + "/project/" + projectId);
             block.put("dataset_url", datasetUrl(datasetId));
-            // Java 侧尚未把执行同步成 Langfuse dataset run，因此没有 run_id，
-            // 也就没有"对比详情页"可跳；这里显式给出状态，避免前端假装有链接。
-            block.put("experiment_url", null);
-            block.put("experiment_sync", "NOT_SYNCED");
+            block.put("experiment_url", hasRun ? baseUrl + runPath : null);
+            String mode = hasRun ? "SYNCED" : (syncMode == null || syncMode.isBlank() ? "NOT_SYNCED" : syncMode);
+            block.put("experiment_sync", mode);
+            if ("TRACES_ONLY".equals(mode)) {
+                block.put("experiment_note",
+                        "该 Langfuse 已移除 dataset run 接口（v4），trace 已写入但没有对比详情页可跳");
+            }
             return block;
         }
     }

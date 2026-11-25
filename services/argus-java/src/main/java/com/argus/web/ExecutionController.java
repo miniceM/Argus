@@ -1,6 +1,7 @@
 package com.argus.web;
 
 import com.argus.bridge.LangfuseLinkService;
+import com.argus.execution.LangfuseSyncService;
 import com.argus.execution.LaunchExecutionService;
 import java.util.List;
 import java.util.Map;
@@ -9,6 +10,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -23,10 +25,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class ExecutionController {
 
     private final LaunchExecutionService execution;
+    private final LangfuseSyncService sync;
     private final LangfuseLinkService links;
 
-    public ExecutionController(LaunchExecutionService execution, LangfuseLinkService links) {
+    public ExecutionController(
+            LaunchExecutionService execution, LangfuseSyncService sync, LangfuseLinkService links) {
         this.execution = execution;
+        this.sync = sync;
         this.links = links;
     }
 
@@ -60,6 +65,19 @@ public class ExecutionController {
      * 每条用例的 `trace_url` 指向它自己的 trace。链接取不到（Bridge 未配置/不可用）时
      * 整个块缺省，不影响详情本身——"看不了详情"不该让评测结果接口失败。
      */
+    /**
+     * 手动触发 Langfuse 同步（自动同步失败后重试用）。
+     *
+     * <p>`force=true` 会重新提交条目；已存在的条目由 Bridge 记为 skipped，不会重复记账。
+     */
+    @PostMapping("/langfuse-sync")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public Map<String, Object> langfuseSync(
+            @PathVariable String launchId,
+            @RequestParam(name = "force", defaultValue = "false") boolean force) {
+        return sync.sync(launchId, force);
+    }
+
     @GetMapping("/execution")
     public Map<String, Object> status(@PathVariable String launchId) {
         Map<String, Object> body = execution.status(launchId);
@@ -68,7 +86,9 @@ public class ExecutionController {
             return body;
         }
         String datasetId = body.get("dataset_id") == null ? null : String.valueOf(body.get("dataset_id"));
-        body.put("langfuse", resolved.block(datasetId));
+        String runPath = body.get("langfuse_run_path") == null ? null : String.valueOf(body.get("langfuse_run_path"));
+        String syncMode = body.get("langfuse_sync_mode") == null ? null : String.valueOf(body.get("langfuse_sync_mode"));
+        body.put("langfuse", resolved.block(datasetId, runPath, syncMode));
         if (body.get("items") instanceof List<?> items) {
             for (Object raw : items) {
                 if (raw instanceof Map<?, ?> map) {

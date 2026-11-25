@@ -107,3 +107,41 @@ class ObservationRow(BaseModel):
 class ObservationList(BaseModel):
     count: int
     observations: list[ObservationRow] = Field(default_factory=list)
+
+
+class DatasetRunItemInput(BaseModel):
+    """一个待写入 Langfuse 的运行条目。trace_id 必须沿用执行时的那一个。"""
+
+    dataset_item_id: str = Field(min_length=1, max_length=200)
+    trace_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    name: str = Field(min_length=1, max_length=200)
+    input: Any | None = None
+    output: Any | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class DatasetRunRequest(BaseModel):
+    """把一次评测同步为 Langfuse Dataset Run。"""
+
+    dataset_name: str = Field(min_length=1, max_length=200)
+    run_name: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9._:-]+$")
+    description: str | None = Field(default=None, max_length=1000)
+    environment: str | None = Field(default=None, max_length=64)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    items: list[DatasetRunItemInput] = Field(min_length=1, max_length=200)
+
+
+class DatasetRunResponse(BaseModel):
+    accepted: bool
+    # DATASET_RUN：Langfuse 支持 dataset run，可拼对比详情页；
+    # TRACES_ONLY：trace 已写入，但该 Langfuse 版本已移除 run 接口（Cloud v4），没有详情页可跳。
+    sync_mode: str = "DATASET_RUN"
+    unsupported_reason: str | None = None
+    run_name: str
+    run_id: str
+    dataset_id: str
+    run_url_path: str
+    traces: int
+    items_linked: int
+    items_skipped: int
+    items_failed: int

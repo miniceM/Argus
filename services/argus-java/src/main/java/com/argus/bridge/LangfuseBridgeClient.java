@@ -3,6 +3,7 @@ package com.argus.bridge;
 import com.argus.bridge.model.BridgeHealth;
 import com.argus.bridge.model.CandidateList;
 import com.argus.bridge.model.ConnectionView;
+import com.argus.bridge.model.DatasetRunSync;
 import com.argus.bridge.model.DatasetSnapshot;
 import com.argus.bridge.model.LangfuseCredentials;
 import com.argus.bridge.model.ObservationList;
@@ -13,6 +14,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -108,6 +110,24 @@ public class LangfuseBridgeClient {
             builder.queryParam("limit", limit);
         }
         return get(builder.build().encode().toUri(), ObservationList.class, credentials);
+    }
+
+    /**
+     * 把一次评测同步为 Langfuse Dataset Run（trace + run item 都由 Bridge 落库）。
+     *
+     * <p>Body 用 Map 而不是 DTO：这是"同步请求"的传输形态，字段由 Bridge 校验并回报
+     * （`items_linked/skipped/failed`），Java 侧不需要再定义一套同名模型。
+     */
+    public DatasetRunSync syncDatasetRun(java.util.Map<String, Object> body) {
+        return rest.post()
+                .uri("/api/v1/dataset-runs")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, (request, response) -> {
+                    throw translate(response);
+                })
+                .body(DatasetRunSync.class);
     }
 
     private <T> T get(URI uri, Class<T> type, LangfuseCredentials credentials) {

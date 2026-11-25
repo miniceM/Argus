@@ -25,8 +25,9 @@ class LangfuseLinkServiceTest {
 
         assertThat(links.traceUrl("abc123"))
                 .isEqualTo("https://jp.cloud.langfuse.com/project/proj-1/traces/abc123");
-        assertThat(links.datasetUrl("argus java/smoke"))
-                .isEqualTo("https://jp.cloud.langfuse.com/project/proj-1/datasets/argus%20java%2Fsmoke");
+        // 数据集用 id（不是名字）：名字路径在 Langfuse v3 上是空页面
+        assertThat(links.datasetUrl("cmwvtipt4003kad0gb0kkqzgi"))
+                .isEqualTo("https://jp.cloud.langfuse.com/project/proj-1/datasets/cmwvtipt4003kad0gb0kkqzgi");
         assertThat(links.traceUrl(null)).isNull();
     }
 

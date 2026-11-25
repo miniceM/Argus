@@ -37,12 +37,17 @@ public class LaunchComparisonService {
 
     private final LaunchRepository launches;
     private final LaunchExecutionService execution;
+    private final BaselineService baselines;
     private final ObjectMapper mapper;
 
     public LaunchComparisonService(
-            LaunchRepository launches, LaunchExecutionService execution, ObjectMapper mapper) {
+            LaunchRepository launches,
+            LaunchExecutionService execution,
+            BaselineService baselines,
+            ObjectMapper mapper) {
         this.launches = launches;
         this.execution = execution;
+        this.baselines = baselines;
         this.mapper = mapper;
     }
 
@@ -65,17 +70,56 @@ public class LaunchComparisonService {
             throw ApiException.badRequest("COMPARISON_DUPLICATE", "同一评测任务不能重复选择");
         }
 
-        String baselineId = request.baselineLaunchId() == null || request.baselineLaunchId().isBlank()
-                ? distinct.get(0)
-                : request.baselineLaunchId();
-        if (!distinct.contains(baselineId)) {
-            throw ApiException.badRequest("COMPARISON_BASELINE_NOT_SELECTED", "基线必须是已选任务之一");
-        }
-
         List<LaunchRepository.LaunchRow> rows = new ArrayList<>();
         for (String id : distinct) {
             rows.add(launches.findById(id).orElseThrow(
                     () -> ApiException.notFound("LAUNCH_NOT_FOUND", "Launch 不存在: " + id)));
+        }
+
+        // 基线解析优先级：显式传参 > 该 Agent+环境的固化基线 > 第一个选中项。
+        // 固化基线若未被勾选，会在可比的前提下自动补进来——否则"设了基线还要记得勾"
+        // 就是另一种口径漂移。
+        String explicit = request.baselineLaunchId() == null || request.baselineLaunchId().isBlank()
+                ? null
+                : request.baselineLaunchId();
+        String stored = baselines.baselineLaunchId(rows.get(0).agentId(), rows.get(0).environment());
+        String baselineId;
+        String baselineSource;
+        String note = null;
+
+        if (explicit != null) {
+            if (!distinct.contains(explicit)) {
+                throw ApiException.badRequest("COMPARISON_BASELINE_NOT_SELECTED", "基线必须是已选任务之一");
+            }
+            baselineId = explicit;
+            baselineSource = "explicit";
+        } else if (stored != null && distinct.contains(stored)) {
+            baselineId = stored;
+            baselineSource = "stored";
+        } else if (stored != null) {
+            LaunchRepository.LaunchRow storedRow = launches.findById(stored).orElse(null);
+            if (storedRow == null) {
+                baselineId = rows.get(0).id();
+                baselineSource = "selection";
+                note = "固化基线指向的任务已不存在，已改用第一个选中项";
+            } else if (!comparabilityReasons(List.of(rows.get(0), storedRow)).isEmpty()) {
+                baselineId = rows.get(0).id();
+                baselineSource = "selection";
+                note = "固化基线与本次选择的数据集/环境/指标不同，未自动加入；如需用它请单独选中";
+            } else if (rows.size() >= MAX_LAUNCHES) {
+                throw ApiException.badRequest(
+                        "COMPARISON_BASELINE_CAPACITY",
+                        "固化基线未在选中列表里，而当前已选 " + rows.size() + " 个（含基线最多 "
+                                + MAX_LAUNCHES + " 个）；请减少一个或把基线一起选上");
+            } else {
+                rows.add(0, storedRow);
+                baselineId = stored;
+                baselineSource = "stored";
+                note = "已自动加入固化基线";
+            }
+        } else {
+            baselineId = rows.get(0).id();
+            baselineSource = "selection";
         }
 
         List<String> reasons = comparabilityReasons(rows);
@@ -83,7 +127,7 @@ public class LaunchComparisonService {
             throw ApiException.conflict("COMPARISON_INCOMPARABLE", String.join("；", reasons));
         }
 
-        return build(rows, baselineId);
+        return build(rows, baselineId, baselineSource, stored, note);
     }
 
     // ---- 可比性 ----
@@ -132,7 +176,12 @@ public class LaunchComparisonService {
 
     // ---- 组装结果 ----
 
-    private Map<String, Object> build(List<LaunchRepository.LaunchRow> rows, String baselineId) {
+    private Map<String, Object> build(
+            List<LaunchRepository.LaunchRow> rows,
+            String baselineId,
+            String baselineSource,
+            String storedBaselineLaunchId,
+            String note) {
         List<Map<String, Object>> launchBlocks = new ArrayList<>();
         List<Map<String, Map<String, Object>>> cellsByLaunch = new ArrayList<>();
         Set<String> evaluators = new TreeSet<>();
@@ -187,6 +236,9 @@ public class LaunchComparisonService {
             numericByEvaluator.forEach((evaluatorId, values) ->
                     means.put(evaluatorId, round(values.stream().mapToDouble(Double::doubleValue).average().orElse(0))));
             block.put("score_means", means);
+            // 对比详情页需要 Langfuse dataset run id；Java 侧尚未同步，显式标明而不是给假链接。
+            block.put("experiment_url", null);
+            block.put("experiment_sync", "NOT_SYNCED");
             launchBlocks.add(block);
             cellsByLaunch.add(byItem);
         }
@@ -254,6 +306,11 @@ public class LaunchComparisonService {
         result.put("snapshot_digest", rows.get(0).snapshotDigest());
         result.put("environment", rows.get(0).environment());
         result.put("baseline_launch_id", baselineId);
+        result.put("baseline_source", baselineSource);
+        result.put("stored_baseline_launch_id", storedBaselineLaunchId);
+        if (note != null) {
+            result.put("baseline_note", note);
+        }
         result.put("launches", launchBlocks);
         result.put("items", itemRows);
         result.put("summary", summary);

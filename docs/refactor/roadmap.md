@@ -458,9 +458,18 @@ Python 版的"同一 Agent 多次评测横评 + 跳 Langfuse 看详情"，在 Ja
 - `GET .../execution` 增加 `langfuse` 块（项目/数据集链接）与每条用例 `trace_url`；
   取自 Bridge 当前 project，缓存 60 秒，取不到就不展示。
 
-**与 Python 的差距（明确不宣称等价）**：Python 有 Agent 级 `langfuse_connection`（多项目绑定）、
-持久化 Baseline 绑定、`/comparison` 与逐用例对比接口、Release Gate。Java 目前是**临时选中对比**，
-不是基线体系；`P4-b-2`（Baseline/ReleaseGate）仍未启动。
+**固化基线（2026-11-25 追加）**：`agent_baselines` 表按 **Agent + 环境** 存一个终态 Launch。
+横评时优先级为 显式参数 > 固化基线 > 首个选中；固化基线未勾选时会在可比前提下自动加入，
+并在 `baseline_note` 说明原因。允许把失败轮设为基线，但不允许指向 RUNNING/QUEUED。
+
+**与 Python 的差距（明确不宣称等价）**：
+- Python 有 Agent 级 `langfuse_connection`（多项目绑定）；Java 只有 Bridge 单项目 → 深链是单项目口径。
+- Python 有 `/comparison` 与逐用例对比接口、Release Gate；Java 只有临时选中对比 + 固化基线。
+- Python 会把执行同步成 Langfuse dataset run（trace + run item），因此能给
+  `/project/{pid}/datasets/{dataset_id}/runs/{run_id}` 的"对比详情"链接；Java **没有同步层**，
+  所以 `experiment_url` 恒为 null、`experiment_sync=NOT_SYNCED`。要做这一步，需要
+  ① Bridge 增加 dataset-run 写入端点；② Java 在执行结束后把 item 的 trace/结论推过去；
+  ③ 解析 run id 后拼链。属于 P4-b-2 的前置子项。
 
 ### P5 · 收口
 

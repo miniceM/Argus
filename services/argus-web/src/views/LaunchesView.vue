@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { api, describeError } from "../api/client";
 import type {
   AgentView,
+  BaselineView,
   ComparisonResult,
   EvaluatorSummary,
   ExecutionStatus,
@@ -22,6 +23,9 @@ let pollTimer: number | null = null;
 const selected = ref<string[]>([]);
 const comparison = ref<ComparisonResult | null>(null);
 const comparing = ref(false);
+
+// 固化基线：Agent + 环境只保留一条，便于多轮对比有稳定参照
+const baselineLaunchIds = ref<string[]>([]);
 
 const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
@@ -52,10 +56,48 @@ async function bootstrap() {
     evaluators.value = (await api.evaluators()).evaluators;
     form.value.selected = evaluators.value.filter((item) => item.default_selected).map((item) => item.id);
     launches.value = (await api.launches()).launches;
+    await loadBaselines();
   } catch (cause) {
     error.value = describeError(cause);
   } finally {
     loading.value = false;
+  }
+}
+
+async function loadBaselines() {
+  try {
+    const result = await api.baselines(form.value.environment || "poc");
+    baselineLaunchIds.value = result.baselines.map((row: BaselineView) => row.launch_id);
+  } catch {
+    // 基线读不到不影响主流程：对比仍可显式指定基线
+    baselineLaunchIds.value = [];
+  }
+}
+
+function isBaseline(id: string): boolean {
+  return baselineLaunchIds.value.includes(id);
+}
+
+async function markBaseline(item: LaunchView) {
+  error.value = null;
+  notice.value = null;
+  try {
+    await api.setBaseline(item.agent_id, item.environment, item.id);
+    await loadBaselines();
+    notice.value = `已把 ${item.name} 设为 ${item.agent_id} / ${item.environment} 的基线`;
+  } catch (cause) {
+    error.value = describeError(cause);
+  }
+}
+
+async function unmarkBaseline(item: LaunchView) {
+  error.value = null;
+  try {
+    await api.clearBaseline(item.agent_id, item.environment);
+    await loadBaselines();
+    notice.value = "已取消基线";
+  } catch (cause) {
+    error.value = describeError(cause);
   }
 }
 
@@ -311,6 +353,7 @@ onMounted(bootstrap);
             <th>环境</th>
             <th>状态</th>
             <th>结论</th>
+            <th>基线</th>
             <th></th>
           </tr>
         </thead>
@@ -329,6 +372,15 @@ onMounted(bootstrap);
             <td>{{ item.environment }}</td>
             <td><span class="badge ok">{{ item.status }}</span></td>
             <td><span class="badge muted">{{ item.quality_conclusion }}</span></td>
+            <td>
+              <span v-if="isBaseline(item.id)" class="badge ok" style="margin-right: 4px">基线</span>
+              <button
+                v-if="isBaseline(item.id)"
+                class="ghost"
+                @click="unmarkBaseline(item)"
+              >取消基线</button>
+              <button v-else class="ghost" @click="markBaseline(item)">设为基线</button>
+            </td>
             <td><button class="ghost" @click="open(item)">查看冻结</button></td>
           </tr>
         </tbody>
@@ -344,9 +396,15 @@ onMounted(bootstrap);
       <span class="badge muted">环境 {{ comparison.environment }}</span>
     </div>
     <p class="muted" style="margin-top: 0">
-      基线 {{ baselineName() }} · 快照 {{ comparison.snapshot_digest.slice(0, 12) }}… ·
+      基线 {{ baselineName() }}
+      <span v-if="comparison.baseline_source === 'stored'">（固化基线）</span>
+      <span v-if="comparison.baseline_note">· {{ comparison.baseline_note }}</span>
+      · 快照 {{ comparison.snapshot_digest.slice(0, 12) }}… ·
       回归 {{ comparison.summary.regressed.length }} 条 · 改善 {{ comparison.summary.improved.length }} 条 ·
       新增证据不足 {{ comparison.summary.newly_unknown.length }} 条
+    </p>
+    <p v-if="comparison.launches.every((launch) => !launch.experiment_url)" class="muted">
+      Langfuse 对比详情：暂不可跳转——Java 侧尚未把执行同步为 dataset run，没有 run id 可拼链接。
     </p>
     <table>
       <thead>
@@ -453,6 +511,10 @@ onMounted(bootstrap);
         <a :href="execution.langfuse.project_url" target="_blank" rel="noreferrer">项目</a>
         <span v-if="execution.langfuse.dataset_url">
           · <a :href="execution.langfuse.dataset_url" target="_blank" rel="noreferrer">本轮数据集</a>
+        </span>
+        <span class="muted">
+          （数据集按 ID 拼链；trace 链接仅在被测 Agent 已上报该 trace 时有效。
+          对比详情需先把执行同步为 Langfuse dataset run，当前未实现。）
         </span>
       </p>
       <table>

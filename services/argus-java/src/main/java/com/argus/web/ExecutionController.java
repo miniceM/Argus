@@ -67,8 +67,8 @@ public class ExecutionController {
         if (resolved == null) {
             return body;
         }
-        String datasetName = body.get("dataset_name") == null ? null : String.valueOf(body.get("dataset_name"));
-        body.put("langfuse", resolved.block(datasetName));
+        String datasetId = body.get("dataset_id") == null ? null : String.valueOf(body.get("dataset_id"));
+        body.put("langfuse", resolved.block(datasetId));
         if (body.get("items") instanceof List<?> items) {
             for (Object raw : items) {
                 if (raw instanceof Map<?, ?> map) {

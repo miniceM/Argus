@@ -35,20 +35,28 @@ public class LangfuseLinkService {
             return baseUrl + "/project/" + projectId + "/traces/" + traceId;
         }
 
-        public String datasetUrl(String datasetName) {
-            if (datasetName == null || datasetName.isBlank()) {
+        /**
+         * 数据集详情按 **dataset_id** 拼（与 Python `build_dataset_run_url` 一致）。
+         * 用名字拼出来的路径在 Langfuse v3 上会落到空页面——这是实测过的坑。
+         */
+        public String datasetUrl(String datasetId) {
+            if (datasetId == null || datasetId.isBlank()) {
                 return null;
             }
-            String encoded = URLEncoder.encode(datasetName, StandardCharsets.UTF_8).replace("+", "%20");
+            String encoded = URLEncoder.encode(datasetId, StandardCharsets.UTF_8).replace("+", "%20");
             return baseUrl + "/project/" + projectId + "/datasets/" + encoded;
         }
 
-        public Map<String, Object> block(String datasetName) {
+        public Map<String, Object> block(String datasetId) {
             Map<String, Object> block = new LinkedHashMap<>();
             block.put("base_url", baseUrl);
             block.put("project_id", projectId);
             block.put("project_url", baseUrl + "/project/" + projectId);
-            block.put("dataset_url", datasetUrl(datasetName));
+            block.put("dataset_url", datasetUrl(datasetId));
+            // Java 侧尚未把执行同步成 Langfuse dataset run，因此没有 run_id，
+            // 也就没有"对比详情页"可跳；这里显式给出状态，避免前端假装有链接。
+            block.put("experiment_url", null);
+            block.put("experiment_sync", "NOT_SYNCED");
             return block;
         }
     }

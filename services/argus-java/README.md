@@ -32,6 +32,8 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 | `POST /api/v1/experiment-launches/{id}/retry-failed` | 只重跑失败项（成功条目与评分保留；终态才可重跑） |
 | `GET /api/v1/experiment-launches/{id}/execution` | 逐条执行状态、尝试次数、trace 与错误码；附 Langfuse 深链 |
 | `POST /api/v1/launch-comparisons` | 同一 Agent 多轮横评（2–5 个），先校验可比性再比数值 |
+| `GET/PUT/DELETE /api/v1/agents/{id}/baselines` | 固化基线：Agent + 环境 → 一个终态 Launch |
+| `GET /api/v1/baselines?environment=` | 某环境下的全部基线（列表页一次拿齐） |
 
 ### 桥接端点（只读转发，Langfuse 交互全部在 A）
 
@@ -244,12 +246,30 @@ method / path / 请求体 / Content-Type / traceparent，以及失败重试次�
 - 结论复用 `GET .../execution` 的判定结果，不另写一套判定。
 - 上限 5 个：再多页面读不动，也超出"同一 Agent 横评"的实际用法。
 
+**固化基线**（`GET/PUT/DELETE /api/v1/agents/{id}/baselines`）：
+
+- 粒度是 **Agent + 环境**，只存指向某个 Launch 的引用，不复制结论——基线的质量永远由那轮
+  冻结的证据决定。允许把失败的一轮设为基线（以坏为参照看是否修好），但必须已终态。
+- 横评时：显式传 `baseline_launch_id` > 固化基线 > 第一个选中项。固化基线若没被勾选，
+  会在可比（同快照/环境/指标）时**自动加入**；不可比则忽略并在 `baseline_note` 说明。
+- 响应里 `baseline_source` 说明本次基线从哪来（`explicit` / `stored` / `selection`），
+  避免"这个基线到底是谁"含糊。
+
 **深链**：`GET .../execution` 会附 `langfuse` 块（`project_url`、`dataset_url`）与每条用例的
 `trace_url`。取的是 Bridge 当前配置的 project（`project_id` + `base_url`，都是标识不是密钥），
 缓存 60 秒；Bridge 未配置/不可用时整块缺省，不影响详情接口本身。
 
+> **两个必须知道的限制**：①数据集页必须按 **dataset_id** 拼（按名字拼在 Langfuse v3 上是空页面）；
+> ②`trace_url` 只在该 trace 真的被上报到 Langfuse 时才有内容——Java 侧目前**不代传**执行 trace，
+> 需要被测 Agent 自己接入 OTel。
+
 > **单项目口径**：Java 侧还没有"每个 Agent 绑定自己的 Langfuse 项目"，多项目接入需要先补
 > Agent 级绑定（Python 版有 `langfuse_connection`）。不要把当前实现说成支持多项目。
+>
+> **没有"对比详情页"可跳**：Python 的 experiment 链接是
+> `/project/{pid}/datasets/{dataset_id}/runs/{run_id}`，需要把执行同步成 Langfuse dataset run
+> 才能拿到 `run_id`。Java 侧尚未实现该同步，`langfuse.experiment_url` 固定为 `null`、
+> `experiment_sync=NOT_SYNCED`；前端也据此显示"暂不可跳转"，不给假链接。
 
 ### 结论的两个粒度（容易被"顺手统一"改错）
 

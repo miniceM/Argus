@@ -179,6 +179,7 @@ public class LaunchExecutionService {
         result.put("agent_id", launch.agentId());
         result.put("agent_version", launch.agentVersion());
         result.put("dataset_name", launch.datasetName());
+        result.put("dataset_id", launch.datasetId());
         result.put("snapshot_digest", launch.snapshotDigest());
         result.put("environment", launch.environment());
         result.put("status", launchStatus);

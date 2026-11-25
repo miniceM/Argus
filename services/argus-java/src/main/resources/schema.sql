@@ -137,3 +137,13 @@ CREATE INDEX IF NOT EXISTS idx_evaluation_results_launch ON evaluation_results (
 
 -- 质量结论的完整判定过程（逐规则结论 + 原因），供审计；conclusion 仍单独存便于检索。
 ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS quality_decision_json VARCHAR(100000);
+
+-- 持久化基线：按 Agent + 环境只保留一个"当前基线"，便于多轮对比有稳定参照。
+-- 基线只是指向某个 Launch 的引用，不放结论/评分——那些仍以该 Launch 的证据为准。
+CREATE TABLE IF NOT EXISTS agent_baselines (
+    agent_id    VARCHAR(64) NOT NULL,
+    environment VARCHAR(64) NOT NULL,
+    launch_id   VARCHAR(36) NOT NULL,
+    updated_at  TIMESTAMP(6) WITH TIME ZONE NOT NULL,
+    PRIMARY KEY (agent_id, environment)
+);

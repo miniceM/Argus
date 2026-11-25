@@ -1,5 +1,6 @@
 import { useCredentials } from "../stores/credentials";
 import type {
+  BaselineView,
   ComparisonResult,
   AgentList,
   AgentVersionList,
@@ -121,6 +122,21 @@ export const api = {
   /** 同 Agent 多轮横评；后端会先校验可比性（数据集快照/环境/指标集合） */
   compareLaunches: (body: { launch_ids: string[]; baseline_launch_id?: string }) =>
     json<ComparisonResult>("/api/v1/launch-comparisons", "POST", body),
+  /** 某环境下的全部基线（一次拿齐，列表页逐行标记） */
+  baselines: (environment: string) =>
+    request<{ environment: string; baselines: BaselineView[] }>(
+      "/api/v1/baselines?environment=" + encode(environment),
+    ),
+  setBaseline: (agentId: string, environment: string, launchId: string) =>
+    json<BaselineView>("/api/v1/agents/" + encode(agentId) + "/baselines", "PUT", {
+      environment,
+      launch_id: launchId,
+    }),
+  clearBaseline: (agentId: string, environment: string) =>
+    request<Record<string, unknown>>(
+      "/api/v1/agents/" + encode(agentId) + "/baselines?environment=" + encode(environment),
+      { method: "DELETE" },
+    ),
 };
 
 export function describeError(error: unknown): string {

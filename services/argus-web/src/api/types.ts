@@ -201,6 +201,9 @@ export interface ExecutionStatus {
     project_id: string;
     project_url: string;
     dataset_url: string | null;
+    /** 对比详情需要 dataset run id；Java 侧未同步时为 null */
+    experiment_url: string | null;
+    experiment_sync: "NOT_SYNCED" | "SYNCED";
   } | null;
 }
 
@@ -223,6 +226,22 @@ export interface ComparisonLaunch {
   fail: number;
   unknown: number;
   score_means: Record<string, number>;
+  experiment_url: string | null;
+  experiment_sync: string;
+}
+
+export interface BaselineView {
+  agent_id: string;
+  environment: string;
+  launch_id: string;
+  name?: string;
+  agent_version?: string;
+  status?: string;
+  quality_conclusion?: string;
+  dataset_name?: string;
+  snapshot_digest?: string;
+  updated_at?: string;
+  missing?: boolean;
 }
 
 export interface ComparisonResult {
@@ -231,6 +250,10 @@ export interface ComparisonResult {
   snapshot_digest: string;
   environment: string;
   baseline_launch_id: string;
+  /** explicit（请求指定）/ stored（固化基线）/ selection（首个选中） */
+  baseline_source: "explicit" | "stored" | "selection";
+  stored_baseline_launch_id: string | null;
+  baseline_note?: string;
   launches: ComparisonLaunch[];
   items: { dataset_item_id: string; cells: ComparisonCell[] }[];
   summary: {

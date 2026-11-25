@@ -195,6 +195,7 @@ public class LaunchExecutionService {
             result.put("langfuse_run_id", run.runId());
             result.put("langfuse_run_path", run.runPath());
             result.put("langfuse_sync_mode", run.syncMode());
+            result.put("langfuse_experiment_id", run.experimentId());
         });
         result.put("quality_decision", launches.qualityDecisionOf(launchId)
                 .map(this::readJson)

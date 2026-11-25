@@ -191,6 +191,12 @@ public class LaunchComparisonService {
         Set<String> evaluators = new TreeSet<>();
         Set<String> itemIds = new LinkedHashSet<>();
 
+        // 基线实验 id：拼到每轮链接的 baseline 参数上，点进去直接是"本轮 vs 基线"的对比视图。
+        String baselineExperimentId = launches.langfuseRun(baselineId)
+                .map(LaunchRepository.LangfuseRun::experimentId)
+                .filter(id -> !id.isBlank())
+                .orElse(null);
+
         for (LaunchRepository.LaunchRow row : rows) {
             Map<String, Object> status = execution.status(row.id());
             List<Map<String, Object>> items = asListOfMaps(status.get("items"));
@@ -240,17 +246,28 @@ public class LaunchComparisonService {
             numericByEvaluator.forEach((evaluatorId, values) ->
                     means.put(evaluatorId, round(values.stream().mapToDouble(Double::doubleValue).average().orElse(0))));
             block.put("score_means", means);
-            // 对比详情链接：只有已同步出 run 的轮次才有；未同步就明确 null，不给假链接。
+            // 对比详情链接：v4 是 experiments/results?c=<本轮实验>&baseline=<基线实验>，
+            // v3 是 Bridge 返回的 dataset run 路径。未同步就明确 null，不给假链接。
             String runPath = status.get("langfuse_run_path") == null
                     ? null
                     : String.valueOf(status.get("langfuse_run_path"));
-            LangfuseLinkService.Links resolved = links.links();
-            block.put("experiment_url", resolved == null || runPath == null ? null : resolved.baseUrl() + runPath);
+            String experimentId = status.get("langfuse_experiment_id") == null
+                    ? null
+                    : String.valueOf(status.get("langfuse_experiment_id"));
             String syncMode = status.get("langfuse_sync_mode") == null
                     ? null
                     : String.valueOf(status.get("langfuse_sync_mode"));
-            block.put("experiment_sync",
-                    runPath != null ? "SYNCED" : (syncMode == null ? "NOT_SYNCED" : syncMode));
+            LangfuseLinkService.Links resolved = links.links();
+            if (resolved == null) {
+                block.put("experiment_url", null);
+                block.put("experiment_sync", syncMode == null ? "NOT_SYNCED" : syncMode);
+            } else {
+                Map<String, Object> linkBlock = resolved.block(
+                        row.datasetId(), runPath, syncMode, experimentId, baselineExperimentId);
+                block.put("experiment_url", linkBlock.get("experiment_url"));
+                block.put("experiment_sync", linkBlock.get("experiment_sync"));
+                block.put("experiment_id", linkBlock.get("experiment_id"));
+            }
             launchBlocks.add(block);
             cellsByLaunch.add(byItem);
         }

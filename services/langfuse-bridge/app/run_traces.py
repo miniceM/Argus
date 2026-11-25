@@ -1,10 +1,15 @@
-"""为一次评测运行生成 Langfuse trace。
+"""为一次评测运行生成 Langfuse trace（同时携带 experiment 身份）。
 
 为什么由 Bridge 生成而不是 Java：Langfuse 的写入路径（含 OTLP 凭据与出网）只允许在 A 模块。
 Java 只把"这次执行有哪些条目、各自的 trace_id 与输出"送过来，不碰 Langfuse SDK。
 
 关键点：**trace_id 用 Argus 执行时已生成的那一个**。这样数据集条目、执行明细里的
 `trace_url`、Langfuse 里的 trace 三者对得上；否则又会造出一批"看起来有链接但点开是别的 trace"。
+
+第二个关键点：Langfuse v4 用 **experiment 属性**（`langfuse.experiment.*`）在摄入时合成实验，
+而不是靠 v3 的 dataset run。属性写全了，UI 的
+`/project/{pid}/experiments/results?c=<experiment id>` 才能打开并显示对比。
+详见 https://langfuse.com/integrations/native/opentelemetry/experiments
 """
 
 from __future__ import annotations
@@ -50,8 +55,17 @@ def emit_run_traces(
     run_name: str,
     environment: str | None,
     items: list[Any],
+    experiment_id: str | None = None,
+    dataset_id: str | None = None,
+    description: str | None = None,
 ) -> int:
-    """把每个条目写成一条 trace（父 span 由我们创建，带 input/output/结论）。
+    """把每个条目写成一条 trace（带 input/output/结论，以及 experiment 身份）。
+
+    experiment 属性写在条目根 span 上：
+    - `langfuse.experiment.id/name/dataset.id`：整轮共享，Langfuse 据此把各 trace 合成一个实验；
+    - `langfuse.experiment.item.id`：数据集条目 id（与 Langfuse 侧 dataset item 对齐）；
+    - `langfuse.experiment.item.root_observation_id`：**必须是根 span 自己的 spanId**，
+      否则 Langfuse 找不到该实验条目的"任务根"，条目会在结果页里缺数据。
 
     返回值是实际写出的 span 数。调用方负责保证 settings 已配置。
     """
@@ -86,15 +100,34 @@ def emit_run_traces(
                 attributes[f"langfuse.observation.metadata.{key}"] = (
                     value if isinstance(value, str) else _json(value)
                 )
+
+            if experiment_id:
+                attributes["langfuse.experiment.id"] = experiment_id
+                attributes["langfuse.experiment.name"] = run_name
+                if dataset_id:
+                    attributes["langfuse.experiment.dataset.id"] = dataset_id
+                if description:
+                    attributes["langfuse.experiment.description"] = description
+                attributes["langfuse.experiment.item.id"] = item.dataset_item_id
+                expected = getattr(item, "expected_output", None)
+                if expected is not None:
+                    attributes["langfuse.experiment.item.expected_output"] = _json(expected)
+
             span = tracer.start_span(
                 item.name,
                 context=_trace_context(item.trace_id),
                 attributes={key: value for key, value in attributes.items() if value is not None},
             )
+            # 根 span 的 spanId 只能在创建后拿到，所以单独补一次（Langfuse 要求二者相等）。
+            if experiment_id:
+                span.set_attribute(
+                    "langfuse.experiment.item.root_observation_id",
+                    format(span.get_span_context().span_id, "016x"),
+                )
             span.end()
             written += 1
     finally:
-        # 必须同步刷出：紧接着就要建 run item 并返回链接，异步批次会让"刚同步完却查不到"
+        # 必须同步刷出：紧接着就要返回链接，异步批次会让"刚同步完却查不到"
         provider.force_flush()
         provider.shutdown()
     return written

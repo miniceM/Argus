@@ -201,9 +201,13 @@ export interface ExecutionStatus {
     project_id: string;
     project_url: string;
     dataset_url: string | null;
-    /** 对比详情需要 dataset run id；Java 侧未同步时为 null */
+    /** 本轮在 Langfuse 的实验链接；v4 形如 experiments/results?c=<实验 id>（带 baseline 即对比视图） */
     experiment_url: string | null;
-    /** SYNCED / TRACES_ONLY（Langfuse v4 移除 run 接口）/ NOT_SYNCED */
+    /** 本轮实验 id（v4） */
+    experiment_id?: string | null;
+    /** 已拼进链接的基线实验 id；没有基线/基线未同步时为 null */
+    baseline_experiment_id?: string | null;
+    /** SYNCED / TRACES_ONLY / NOT_SYNCED */
     experiment_sync: string;
     experiment_note?: string | null;
   } | null;
@@ -228,7 +232,9 @@ export interface ComparisonLaunch {
   fail: number;
   unknown: number;
   score_means: Record<string, number>;
+  /** 该轮在 Langfuse 的实验链接（已带 baseline 参数，点开即对比） */
   experiment_url: string | null;
+  experiment_id?: string | null;
   experiment_sync: string;
 }
 

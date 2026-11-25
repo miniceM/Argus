@@ -117,6 +117,8 @@ class DatasetRunItemInput(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     input: Any | None = None
     output: Any | None = None
+    # 期望输出：写到 `langfuse.experiment.item.expected_output`，实验结果页可直接对照
+    expected_output: Any | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -133,12 +135,18 @@ class DatasetRunRequest(BaseModel):
 
 class DatasetRunResponse(BaseModel):
     accepted: bool
-    # DATASET_RUN：Langfuse 支持 dataset run，可拼对比详情页；
-    # TRACES_ONLY：trace 已写入，但该 Langfuse 版本已移除 run 接口（Cloud v4），没有详情页可跳。
+    # EXPERIMENT：v4，实验由 trace 上的 langfuse.experiment.* 属性合成，链接形如
+    #             /project/{pid}/experiments/results?c=<experiment_id>；
+    # DATASET_RUN：v3，走 dataset run，链接形如 /project/{pid}/datasets/{ds}/runs/{run}；
+    # TRACES_ONLY：trace 已写入但没有可跳的详情页。
     sync_mode: str = "DATASET_RUN"
     unsupported_reason: str | None = None
     run_name: str
     run_id: str
+    # 实验 id（v4 的实验身份；v3 也回填，便于两代对齐）
+    experiment_id: str | None = None
+    # 实验是否已被摄入（OTLP 异步，刚写完可能还查不到；链接仍然有效）
+    experiment_visible: bool | None = None
     dataset_id: str
     run_url_path: str
     traces: int

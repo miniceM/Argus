@@ -224,8 +224,14 @@ snapshot_digest = hex(sha256(canonical.encode("utf-8")))
 
 ### 3.7.1 `POST /api/v1/dataset-runs`
 
-把一次评测同步为 Langfuse Dataset Run：先按给定 `trace_id` 写 trace，再建 dataset run item，
-最后反查 `run_id` 并返回可直接拼接的路径。
+把一次评测同步成 Langfuse 的"实验运行"。**按 Langfuse 主版本分流**（同一份代码要同时服务内网 4.x 与旧版 v3）：
+
+| 版本 | 做法 | 链接 |
+|---|---|---|
+| v4（含内网 4.68） | 只写 trace，带 `langfuse.experiment.*` 属性，由摄入侧合成实验 | `/project/{pid}/experiments/results?c={experiment_id}` |
+| v3 | 写 trace + `dataset_run_items`，再反查 `run_id` | `/project/{pid}/datasets/{ds}/runs/{run}` |
+
+版本通过 `GET /api/public/health` 的 `version` 探测（进程内缓存）；探测失败按 v4 处理。
 
 ```json
 {
@@ -236,24 +242,42 @@ snapshot_digest = hex(sha256(canonical.encode("utf-8")))
   "metadata": {"launch_id": "..."},
   "items": [
     {"dataset_item_id": "item-1", "trace_id": "<32 hex>", "name": "item-1",
-     "input": {}, "output": {}, "metadata": {"conclusion": "pass"}}
+     "input": {}, "output": {}, "expected_output": {}, "metadata": {"conclusion": "pass"}}
   ]
 }
 ```
 
-响应：
+v4 响应：
+
+```json
+{"accepted": true, "sync_mode": "EXPERIMENT", "run_name": "...", "run_id": "",
+ "experiment_id": "7233493ad30a9243", "experiment_visible": true,
+ "dataset_id": "ds-id", "run_url_path": "/project/<pid>/experiments/results?c=7233493ad30a9243",
+ "traces": 4, "items_linked": 4, "items_skipped": 0, "items_failed": 0}
+```
+
+- **`experiment_id` 由 run_name 的 sha256 前 16 位导出**（确定性）。同一次 Launch 重复同步落回同一个实验，
+  条目是覆盖而非新增——所以"同步失败重试"不会在 Langfuse 里堆出一串重复实验。
+- **`experiment_visible=false` 不是失败**：OTLP 摄入是异步的（实测 Cloud 约 10 秒可查），
+  Bridge 只做约 4 秒的有界等待就返回；链接依然有效，稍后打开即可。
+- 「与基线对比」不靠 Bridge：Java 侧在链接上追加 `&baseline=<基线实验 id>`。
+- 每个条目的 trace 上会写：`experiment.id` / `experiment.name` / `experiment.dataset.id` /
+  `experiment.item.id` / `experiment.item.expected_output` / `experiment.item.root_observation_id`
+  （后者必须等于根 span 自己的 spanId）。属性缺一项，结果页就会缺列或找不到条目根。
+- 数据集在 Langfuse 不存在时不阻断同步，`dataset_id` 返回空串（实验仍按 id 归组）。
+
+v3 响应（兼容旧版）：
 
 ```json
 {"accepted": true, "sync_mode": "DATASET_RUN", "run_name": "...", "run_id": "run-1",
+ "experiment_id": "7233493ad30a9243",
  "dataset_id": "ds-id", "run_url_path": "/project/<pid>/datasets/<ds>/runs/<run>",
  "traces": 4, "items_linked": 4, "items_skipped": 0, "items_failed": 0}
 ```
 
-- `sync_mode=TRACES_ONLY` + `unsupported_reason=LANGFUSE_V3_API_REMOVED`：该 Langfuse 已移除
-  v3 的 run 查询接口（Cloud v4），trace 与 run item 仍写入成功，但**没有 run_id 可拼详情页**。
-  自建 v3 不受影响。
-- 重复提交同一条目会被上游拒绝并计入 `items_skipped`，重试不会产生重复证据。
-- `trace_id` 必须沿用执行时的那一个（Java 侧 `traceparent`），否则运行条目与执行明细对不上。
+- 重复条目被上游拒绝时计入 `items_skipped`，不当作失败。
+- `sync_mode=TRACES_ONLY`：trace 已写入但没有可跳的详情页（老版本缺接口时的兜底）。
+- `trace_id` 必须沿用执行时的那一个（Java 侧 `traceparent`），否则实验条目与执行明细对不上。
 
 ### 3.7 `POST /api/v1/otlp/projections`
 

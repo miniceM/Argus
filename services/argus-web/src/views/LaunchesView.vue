@@ -223,6 +223,47 @@ async function retryFailed() {
   }
 }
 
+/**
+ * 手动同步到 Langfuse：自动同步失败（Bridge 不可用、凭据临时失效）后的补救入口。
+ * 同一轮重复同步是覆盖而不是新增，所以可以放心重试。
+ */
+async function syncLangfuse() {
+  if (!detail.value) return;
+  error.value = null;
+  notice.value = null;
+  saving.value = true;
+  try {
+    const result = await api.syncLaunchToLangfuse(detail.value.id, true);
+    const mode = String(result.experiment_sync ?? result.sync_mode ?? "SYNCED");
+    notice.value =
+      mode === "SYNCED" || mode === "EXPERIMENT"
+        ? "已同步到 Langfuse（摄入需数秒，稍后点链接即可看到）"
+        : `已写入 trace，但当前 Langfuse 无法给出实验详情（${mode}）`;
+    await refreshExecution(detail.value.id);
+  } catch (cause) {
+    error.value = describeError(cause);
+  } finally {
+    saving.value = false;
+  }
+}
+
+function experimentLinkLabel(): string {
+  return execution.value?.langfuse?.baseline_experiment_id
+    ? "在 Langfuse 看与基线的对比 ↗"
+    : "在 Langfuse 看本轮实验 ↗";
+}
+
+function experimentHint(): string {
+  const lf = execution.value?.langfuse;
+  if (!lf) return "";
+  if (lf.experiment_url) {
+    return lf.baseline_experiment_id
+      ? "已带上基线，打开即为对比视图；Langfuse 摄入有数秒延迟。"
+      : "未设置基线，打开只显示本轮；在列表里「设为基线」后链接会自动带上基线。";
+  }
+  return "尚未同步到 Langfuse，可点「同步到 Langfuse」。";
+}
+
 function toggleCompare(id: string) {
   const list = selected.value;
   selected.value = list.includes(id) ? list.filter((value) => value !== id) : [...list, id];
@@ -403,6 +444,15 @@ onMounted(bootstrap);
       回归 {{ comparison.summary.regressed.length }} 条 · 改善 {{ comparison.summary.improved.length }} 条 ·
       新增证据不足 {{ comparison.summary.newly_unknown.length }} 条
     </p>
+    <p class="muted" style="margin-top: 0">
+      每轮的 Langfuse 实验：
+      <template v-for="launch in comparison.launches" :key="launch.launch_id">
+        <span v-if="launch.experiment_url">
+          · <a :href="launch.experiment_url" target="_blank" rel="noreferrer">{{ launch.agent_version }} ↗</a>
+        </span>
+        <span v-else>· {{ launch.agent_version }}（未同步）</span>
+      </template>
+    </p>
     <p v-if="comparison.launches.every((launch) => !launch.experiment_url)" class="muted">
       Langfuse 对比详情：{{
         comparison.launches.some((launch) => launch.experiment_sync === "TRACES_ONLY")
@@ -461,6 +511,15 @@ onMounted(bootstrap);
         >
           重跑失败项（{{ execution.failed }}）
         </button>
+        <button
+          v-if="execution && ['COMPLETED', 'FAILED', 'PARTIAL_FAILED'].includes(execution.status)
+            && execution.langfuse && !execution.langfuse.experiment_url"
+          class="ghost"
+          :disabled="saving"
+          @click="syncLangfuse"
+        >
+          同步到 Langfuse
+        </button>
       </div>
     </div>
     <table>
@@ -516,12 +575,13 @@ onMounted(bootstrap);
         <span v-if="execution.langfuse.dataset_url">
           · <a :href="execution.langfuse.dataset_url" target="_blank" rel="noreferrer">本轮数据集</a>
         </span>
-        <span v-if="execution.langfuse.experiment_url" class="muted">
-          · <a :href="execution.langfuse.experiment_url" target="_blank" rel="noreferrer">对比详情（dataset run）</a>
+        <span v-if="execution.langfuse.experiment_url">
+          · <a :href="execution.langfuse.experiment_url" target="_blank" rel="noreferrer">
+            {{ experimentLinkLabel() }}
+          </a>
         </span>
         <span class="muted">
-          （{{ execution.langfuse.experiment_note
-            ?? "数据集按 ID 拼链；trace 链接仅在被测 Agent 已上报该 trace 时有效。" }}）
+          （{{ execution.langfuse.experiment_note ?? experimentHint() }}）
         </span>
       </p>
       <table>

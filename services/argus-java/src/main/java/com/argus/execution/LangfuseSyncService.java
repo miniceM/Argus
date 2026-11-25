@@ -37,6 +37,7 @@ public class LangfuseSyncService {
     private final LaunchExecutionService execution;
     private final LangfuseBridgeClient bridge;
     private final LangfuseLinkService links;
+    private final BaselineService baselines;
     private final ObjectMapper mapper;
     private final boolean enabled;
 
@@ -45,12 +46,14 @@ public class LangfuseSyncService {
             LaunchExecutionService execution,
             LangfuseBridgeClient bridge,
             LangfuseLinkService links,
+            BaselineService baselines,
             ObjectMapper mapper,
             @Value("${argus.langfuse.sync-enabled:true}") boolean enabled) {
         this.launches = launches;
         this.execution = execution;
         this.bridge = bridge;
         this.links = links;
+        this.baselines = baselines;
         this.mapper = mapper;
         this.enabled = enabled;
     }
@@ -72,10 +75,15 @@ public class LangfuseSyncService {
         }
         if (!force) {
             var existing = launches.langfuseRun(launchId);
-            // 只有真的拿到 run 才算"已同步"；TRACES_ONLY 时允许再试（自建 v3 可能后来升级/恢复）
-            if (existing.isPresent() && existing.get().runId() != null && !existing.get().runId().isBlank()) {
-                Map<String, Object> body = view(
-                        launchId, existing.get().runId(), existing.get().runPath(), existing.get().syncMode(), null);
+            // 有"身份"才算已同步：v3 是 run_id，v4 是 experiment_id。
+            // TRACES_ONLY 不算，允许再试（服务端升级后可能恢复）。
+            boolean synced = existing.isPresent()
+                    && ((existing.get().runId() != null && !existing.get().runId().isBlank())
+                            || (existing.get().experimentId() != null
+                                    && !existing.get().experimentId().isBlank()));
+            if (synced) {
+                Map<String, Object> body = view(launch, existing.get().runId(), existing.get().runPath(),
+                        existing.get().syncMode(), existing.get().experimentId(), null);
                 body.put("reused", true);
                 return body;
             }
@@ -110,24 +118,38 @@ public class LangfuseSyncService {
             throw new ApiException(502, "LANGFUSE_SYNC_FAILED", "同步到 Langfuse 失败: " + e.getMessage());
         }
 
-        boolean hasRun = result.runId() != null && !result.runId().isBlank();
-        String mode = hasRun ? "DATASET_RUN" : (result.syncMode() == null ? "TRACES_ONLY" : result.syncMode());
-        launches.updateLangfuseRun(launchId, hasRun ? result.runId() : null,
-                hasRun ? result.runUrlPath() : null, mode);
+        String mode = result.syncMode() == null || result.syncMode().isBlank()
+                ? "TRACES_ONLY"
+                : result.syncMode();
+        boolean hasPath = result.runUrlPath() != null && !result.runUrlPath().isBlank();
+        launches.updateLangfuseRun(
+                launchId,
+                blankToNull(result.runId()),
+                hasPath ? result.runUrlPath() : null,
+                mode,
+                blankToNull(result.experimentId()));
+
         Map<String, Object> body = view(
-                launchId, result.runId(), result.runUrlPath(), mode, result.unsupportedReason());
+                launch, result.runId(), result.runUrlPath(), mode, result.experimentId(),
+                result.unsupportedReason());
         body.put("experiment_sync", mode);
         body.put("reused", false);
         body.put("items_linked", result.itemsLinked());
         body.put("items_skipped", result.itemsSkipped());
         body.put("items_failed", result.itemsFailed());
         body.put("traces", result.traces());
+        // OTLP 摄入是异步的：false 表示"链接有效但 Langfuse 还在处理"，不是失败
+        body.put("experiment_visible", result.experimentVisible());
         return body;
     }
 
-    /** 组装条目：没有 trace_id 的条目无法挂到 run 上，直接略过（不伪造）。 */
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    /** 组装条目：没有 trace_id 的条目无法挂到运行上，直接略过（不伪造）。 */
     private List<Map<String, Object>> buildItems(LaunchRepository.LaunchRow launch, Map<String, Object> status) {
-        Map<String, Object> datasetInputs = datasetInputs(launch.manifestJson());
+        Map<String, Map<String, Object>> samples = datasetSamples(launch.manifestJson());
         List<Map<String, Object>> items = new ArrayList<>();
         for (Object raw : asListOfMaps(status.get("items"))) {
             Map<String, Object> item = asMap(raw);
@@ -136,6 +158,7 @@ public class LangfuseSyncService {
                 continue;
             }
             String datasetItemId = asString(item.get("dataset_item_id"));
+            Map<String, Object> sample = samples.getOrDefault(datasetItemId, Map.of());
             Map<String, Object> metadata = new LinkedHashMap<>();
             metadata.put("conclusion", item.get("quality_conclusion"));
             metadata.put("execution_status", item.get("status"));
@@ -147,8 +170,10 @@ public class LangfuseSyncService {
             body.put("dataset_item_id", datasetItemId);
             body.put("trace_id", traceId);
             body.put("name", datasetItemId);
-            body.put("input", datasetInputs.get(datasetItemId));
+            body.put("input", sample.get("input"));
             body.put("output", item.get("output"));
+            // 期望输出：Langfuse 结果页可直接把"应得答案"和"实际输出"并排看
+            body.put("expected_output", sample.get("expected_output"));
             body.put("metadata", metadata);
             items.add(body);
         }
@@ -164,32 +189,51 @@ public class LangfuseSyncService {
         return scores;
     }
 
-    /** Manifest 里已冻结的数据集条目输入：同步到 Langfuse 后能从 run 页回看原题。 */
-    private Map<String, Object> datasetInputs(String manifestJson) {
-        Map<String, Object> inputs = new LinkedHashMap<>();
+    /** Manifest 里已冻结的数据集样本：同步到 Langfuse 后能从结果页回看原题与期望输出。 */
+    private Map<String, Map<String, Object>> datasetSamples(String manifestJson) {
+        Map<String, Map<String, Object>> samples = new LinkedHashMap<>();
         try {
             Map<String, Object> manifest = mapper.readValue(manifestJson, new TypeReference<LinkedHashMap<String, Object>>() {
             });
             for (Object raw : asListOfMaps(asMap(manifest.get("dataset")).get("items"))) {
                 Map<String, Object> item = asMap(raw);
-                inputs.put(asString(item.get("id")), item.get("input"));
+                Map<String, Object> sample = new LinkedHashMap<>();
+                sample.put("input", item.get("input"));
+                sample.put("expected_output", item.get("expected_output"));
+                samples.put(asString(item.get("id")), sample);
             }
         } catch (Exception e) {
-            // 输入缺失不影响同步：只是 run 页看不到原题
-            log.debug("解析数据集输入失败: {}", e.getMessage());
+            // 样本缺失不影响同步：只是结果页看不到原题
+            log.debug("解析数据集样本失败: {}", e.getMessage());
         }
-        return inputs;
+        return samples;
     }
 
     private Map<String, Object> view(
-            String launchId, String runId, String runPath, String syncMode, String unsupportedReason) {
+            LaunchRepository.LaunchRow launch,
+            String runId,
+            String runPath,
+            String syncMode,
+            String experimentId,
+            String unsupportedReason) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("launch_id", launchId);
+        body.put("launch_id", launch.id());
         body.put("run_id", runId);
         body.put("run_path", runPath);
+        body.put("experiment_id", experimentId);
         LangfuseLinkService.Links resolved = links.links();
-        boolean hasPath = runPath != null && !runPath.isBlank();
-        body.put("experiment_url", resolved == null || !hasPath ? null : resolved.baseUrl() + runPath);
+        if (resolved == null) {
+            body.put("experiment_url", null);
+            body.put("baseline_experiment_id", null);
+        } else {
+            // 带 baseline 的链接打开就是"本轮 vs 固化基线"的对比视图，不用在 Langfuse 里再手选
+            String baselineExperimentId =
+                    baselines.baselineExperimentId(launch.agentId(), launch.environment());
+            Map<String, Object> block =
+                    resolved.block(launch.datasetId(), runPath, syncMode, experimentId, baselineExperimentId);
+            body.put("experiment_url", block.get("experiment_url"));
+            body.put("baseline_experiment_id", block.get("baseline_experiment_id"));
+        }
         body.put("sync_mode", syncMode);
         if (unsupportedReason != null) {
             body.put("unsupported_reason", unsupportedReason);

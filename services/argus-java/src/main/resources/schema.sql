@@ -153,3 +153,6 @@ ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_run_id VARCHAR
 ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_run_path VARCHAR(1024);
 
 ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_sync_mode VARCHAR(32);
+
+-- Langfuse v4 的实验 id：experiments/results?c=<id> 用它拼链接
+ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_experiment_id VARCHAR(64);

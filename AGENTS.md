@@ -243,7 +243,12 @@ Vite 用 `--strictPort` 防止端口漂移导致验收连错实例。
 - 改动 `retry-failed` 语义（重置范围、终态判定、评分清理）后 MUST 同步 `LaunchExecutionTest`：
   它钉住"成功条目保留、attempt 计数清零、无失败项 409"三条边界。
 - Langfuse 同步 MUST NOT 影响结论：同步失败只能记日志/返回 502，不得改动已落库的质量结论；
-  改动同步契约（字段、幂等、v4 退化）MUST 同步 `docs/langfuse-bridge-api.md` 与 bridge 单测。
+  改动同步契约（字段、幂等、版本分流）MUST 同步 `docs/langfuse-bridge-api.md` 与 bridge 单测。
+- 同步 MUST 按 Langfuse 主版本分流（v4 写 `langfuse.experiment.*` → `experiments/results?c=`；
+  v3 走 dataset run）。**禁止**在 v4 上调用已废弃的 `dataset_run_items`/`datasets/{name}/runs`，
+  也禁止把 v3 的 run 路径当成 v4 实验链接返回——那会给出一个点开是空白的地址。
+- 实验 id MUST 确定性派生（run_name 的 sha256 前 16 位）：随机 id 会让每次重试在 Langfuse
+  里堆出一个新实验，基线对比就失去意义。
 - 横评的可比性规则（同 Agent / 同数据集快照 / 同环境 / 同指标集合）与 `delta` 语义
   MUST 与 `LaunchComparisonServiceTest` 同步；不可比时必须拒绝，禁止把不同快照或不同指标集合
   的数字并排展示。`unknown` 不得被标记为 improved/regressed。

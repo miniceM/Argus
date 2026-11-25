@@ -1,6 +1,7 @@
 package com.argus.web;
 
 import com.argus.bridge.LangfuseLinkService;
+import com.argus.execution.BaselineService;
 import com.argus.execution.LangfuseSyncService;
 import com.argus.execution.LaunchExecutionService;
 import java.util.List;
@@ -27,12 +28,17 @@ public class ExecutionController {
     private final LaunchExecutionService execution;
     private final LangfuseSyncService sync;
     private final LangfuseLinkService links;
+    private final BaselineService baselines;
 
     public ExecutionController(
-            LaunchExecutionService execution, LangfuseSyncService sync, LangfuseLinkService links) {
+            LaunchExecutionService execution,
+            LangfuseSyncService sync,
+            LangfuseLinkService links,
+            BaselineService baselines) {
         this.execution = execution;
         this.sync = sync;
         this.links = links;
+        this.baselines = baselines;
     }
 
     @PostMapping("/execute")
@@ -59,16 +65,10 @@ public class ExecutionController {
     }
 
     /**
-     * 执行详情。
-     *
-     * <p>顺带附上 Langfuse 深链：`langfuse.dataset_url` 指向本轮数据集，
-     * 每条用例的 `trace_url` 指向它自己的 trace。链接取不到（Bridge 未配置/不可用）时
-     * 整个块缺省，不影响详情本身——"看不了详情"不该让评测结果接口失败。
-     */
-    /**
      * 手动触发 Langfuse 同步（自动同步失败后重试用）。
      *
-     * <p>`force=true` 会重新提交条目；已存在的条目由 Bridge 记为 skipped，不会重复记账。
+     * <p>`force=true` 会重新提交条目；v3 下重复条目由 Bridge 记为 skipped，
+     * v4 下同一实验的条目是覆盖，都不会重复记账。
      */
     @PostMapping("/langfuse-sync")
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -78,6 +78,14 @@ public class ExecutionController {
         return sync.sync(launchId, force);
     }
 
+    /**
+     * 执行详情。
+     *
+     * <p>顺带附上 Langfuse 深链：`langfuse.dataset_url` 指向本轮数据集，
+     * `langfuse.experiment_url` 指向本轮实验（v4），带上基线后就是"与基线对比"的视图；
+     * 每条用例的 `trace_url` 指向它自己的 trace。链接取不到（Bridge 未配置/不可用）时
+     * 整个块缺省，不影响详情本身——"看不了详情"不该让评测结果接口失败。
+     */
     @GetMapping("/execution")
     public Map<String, Object> status(@PathVariable String launchId) {
         Map<String, Object> body = execution.status(launchId);
@@ -88,7 +96,12 @@ public class ExecutionController {
         String datasetId = body.get("dataset_id") == null ? null : String.valueOf(body.get("dataset_id"));
         String runPath = body.get("langfuse_run_path") == null ? null : String.valueOf(body.get("langfuse_run_path"));
         String syncMode = body.get("langfuse_sync_mode") == null ? null : String.valueOf(body.get("langfuse_sync_mode"));
-        body.put("langfuse", resolved.block(datasetId, runPath, syncMode));
+        String experimentId = body.get("langfuse_experiment_id") == null
+                ? null
+                : String.valueOf(body.get("langfuse_experiment_id"));
+        String baselineExperimentId = baselines.baselineExperimentId(
+                String.valueOf(body.get("agent_id")), String.valueOf(body.get("environment")));
+        body.put("langfuse", resolved.block(datasetId, runPath, syncMode, experimentId, baselineExperimentId));
         if (body.get("items") instanceof List<?> items) {
             for (Object raw : items) {
                 if (raw instanceof Map<?, ?> map) {

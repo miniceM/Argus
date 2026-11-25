@@ -465,12 +465,17 @@ Python 版的"同一 Agent 多次评测横评 + 跳 Langfuse 看详情"，在 Ja
 **与 Python 的差距（明确不宣称等价）**：
 - Python 有 Agent 级 `langfuse_connection`（多项目绑定）；Java 只有 Bridge 单项目 → 深链是单项目口径。
 - Python 有 `/comparison` 与逐用例对比接口、Release Gate；Java 只有临时选中对比 + 固化基线。
-- **执行同步（2026-11-25 已补）**：Bridge 新增 `POST /api/v1/dataset-runs`，
-  按执行时的 `trace_id` 写 trace + dataset run item；Java 在收口时自动同步并落
-  `langfuse_run_id/path/sync_mode`。自建 v3 可拿到 `run_id` 并给出对比详情链接；
-  Cloud v4 已下线 run 查询接口（410），退化为 `TRACES_ONLY`（仅 trace，无可跳详情页）。
-- **仍缺**：Cloud v4 的 experiment 视图需要给 trace 打 `langfuse.experiment.*` 属性
-  （v4 用 experiment 取代 dataset run）；在自建 v3 上不受影响。
+- **执行同步（2026-11-25 已补，按版本分流）**：Bridge `POST /api/v1/dataset-runs`
+  先探测 Langfuse 主版本（`/api/public/health`），然后：
+  - **v4（内网 4.68 属此类）**：只写 trace，带 `langfuse.experiment.*` 属性，
+    由摄入侧合成实验；链接 `/project/{pid}/experiments/results?c=<实验 id>`，
+    Java 再追加 `&baseline=<基线实验 id>` → **打开即"本轮 vs 基线"的对比视图**。
+  - **v3**：写 trace + dataset run item，反查 `run_id`，
+    链接 `/project/{pid}/datasets/{ds}/runs/{run}`。
+  实验 id 由 run_name 的 sha256 前 16 位导出（确定性），重复同步落回同一实验。
+- **已验证**：Cloud 4.86 上两轮实验各 4 条存在于 `GET /api/public/experiments`，
+  条目带 input/output/expectedOutput，`experimentItemId` 与本地 dataset item 一致。
+- **仍缺**：Agent 级多项目绑定（Python 的 `langfuse_connection`）；单项目口径不变。
 
 ### P5 · 收口
 

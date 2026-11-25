@@ -56,4 +56,40 @@ class LangfuseLinkServiceTest {
         when(broken.connection()).thenThrow(new IllegalStateException("bridge down"));
         assertThat(new LangfuseLinkService(broken).links()).isNull();
     }
+
+    @Test
+    @DisplayName("v4 实验链接：experiments/results?c=<实验 id>，带基线时拼 baseline")
+    void buildsExperimentUrlWithBaseline() {
+        LangfuseLinkService.Links links = new LangfuseLinkService.Links("http://10.102.0.70:13000", "proj-1");
+
+        java.util.Map<String, Object> withBaseline =
+                links.block("ds-1", null, "EXPERIMENT", "4a770df3b99ac227", "d67ff388dce8cefc");
+        assertThat(withBaseline.get("experiment_url")).isEqualTo(
+                "http://10.102.0.70:13000/project/proj-1/experiments/results"
+                        + "?c=4a770df3b99ac227&baseline=d67ff388dce8cefc");
+        assertThat(withBaseline.get("experiment_sync")).isEqualTo("SYNCED");
+        assertThat(withBaseline.get("baseline_experiment_id")).isEqualTo("d67ff388dce8cefc");
+
+        // 基线就是自己时不加 baseline（对比自己没有意义）
+        java.util.Map<String, Object> selfBaseline =
+                links.block("ds-1", null, "EXPERIMENT", "4a770df3b99ac227", "4a770df3b99ac227");
+        assertThat(selfBaseline.get("experiment_url"))
+                .isEqualTo("http://10.102.0.70:13000/project/proj-1/experiments/results?c=4a770df3b99ac227");
+    }
+
+    @Test
+    @DisplayName("v3 走 Bridge 给的 run 路径；未同步时不给链接")
+    void buildsRunPathOrNull() {
+        LangfuseLinkService.Links links = new LangfuseLinkService.Links("https://lf.example.com", "proj-1");
+
+        java.util.Map<String, Object> legacy =
+                links.block("ds-1", "/project/proj-1/datasets/ds-1/runs/run-9", "DATASET_RUN", "abc", null);
+        assertThat(legacy.get("experiment_url"))
+                .isEqualTo("https://lf.example.com/project/proj-1/datasets/ds-1/runs/run-9");
+
+        java.util.Map<String, Object> none = links.block("ds-1", null, "TRACES_ONLY", null, null);
+        assertThat(none.get("experiment_url")).isNull();
+        assertThat(none.get("experiment_sync")).isEqualTo("TRACES_ONLY");
+        assertThat(none.get("experiment_note")).isNotNull();
+    }
 }

@@ -30,7 +30,8 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 | `POST /api/v1/experiment-launches/{id}/execute` | 触发执行（FROZEN → RUNNING，异步） |
 | `POST /api/v1/experiment-launches/{id}/cancel` | 取消（FROZEN 直接 CANCELLED；RUNNING 转 CANCELLING） |
 | `POST /api/v1/experiment-launches/{id}/retry-failed` | 只重跑失败项（成功条目与评分保留；终态才可重跑） |
-| `GET /api/v1/experiment-launches/{id}/execution` | 逐条执行状态、尝试次数、trace 与错误码；附 Langfuse 深链 |
+| `GET /api/v1/experiment-launches/{id}/execution` | 逐条执行状态、尝试次数、trace 与错误码；附 Langfuse 深链（含实验链接） |
+| `POST /api/v1/experiment-launches/{id}/langfuse-sync` | 手动同步为 Langfuse 实验（`force=true` 重试） |
 | `POST /api/v1/launch-comparisons` | 同一 Agent 多轮横评（2–5 个），先校验可比性再比数值 |
 | `GET/PUT/DELETE /api/v1/agents/{id}/baselines` | 固化基线：Agent + 环境 → 一个终态 Launch |
 | `GET /api/v1/baselines?environment=` | 某环境下的全部基线（列表页一次拿齐） |
@@ -260,31 +261,37 @@ method / path / 请求体 / Content-Type / traceparent，以及失败重试次�
 缓存 60 秒；Bridge 未配置/不可用时整块缺省，不影响详情接口本身。
 
 > **两个必须知道的限制**：①数据集页必须按 **dataset_id** 拼（按名字拼在 Langfuse v3 上是空页面）；
-> ②`trace_url` 只在该 trace 真的被上报到 Langfuse 时才有内容——Java 侧目前**不代传**执行 trace，
-> 需要被测 Agent 自己接入 OTel。
+> ②`trace_url` 只有在同步把该 trace 写进 Langfuse 之后才有内容——评测结束后自动同步会写，
+> 但未同步/同步失败时链接是空的（页面不会给假链接）。
 
 > **单项目口径**：Java 侧还没有"每个 Agent 绑定自己的 Langfuse 项目"，多项目接入需要先补
 > Agent 级绑定（Python 版有 `langfuse_connection`）。不要把当前实现说成支持多项目。
->
-> **没有"对比详情页"可跳**：Python 的 experiment 链接是
-> `/project/{pid}/datasets/{dataset_id}/runs/{run_id}`，需要把执行同步成 Langfuse dataset run
-> 才能拿到 `run_id`。Java 侧尚未实现该同步，`langfuse.experiment_url` 固定为 `null`、
-> `experiment_sync=NOT_SYNCED`；前端也据此显示"暂不可跳转"，不给假链接。
 
-### 同步到 Langfuse（对比详情页）
+### 同步到 Langfuse（跳过去看实验对比）
 
-评测收口后，worker 会调用 `LangfuseSyncService`：把每条用例按**执行时的 trace_id** 写成
-trace，并挂成 Langfuse dataset run item，run 名与 Python 一致（`argus-<launchId 前 12 位>`）。
+评测收口后，worker 会调用 `LangfuseSyncService`：按**执行时的 trace_id** 把每条用例写成 trace，
+由 Bridge 打上 `langfuse.experiment.*` 属性，Langfuse 摄入后合成一次"实验运行"。
+run 名与 Python 一致（`argus-<launchId 前 12 位>`）。
 
 - 自动同步在 `finalizeLaunches` 里做，**失败只记日志**，不影响结论（结论只由本地证据决定）。
-- 手动重试：`POST /api/v1/experiment-launches/{id}/langfuse-sync?force=true`。
+- 手动重试：`POST /api/v1/experiment-launches/{id}/langfuse-sync?force=true`，或页面上的
+  「同步到 Langfuse」按钮（终态且还没有实验链接时出现）。
 - 关闭：`ARGUS_LANGFUSE_SYNC_ENABLED=false`。
-- 结果存 `langfuse_run_id` / `langfuse_run_path` / `langfuse_sync_mode`，详情与横评据此给链接。
+- 结果存 `langfuse_experiment_id` / `langfuse_run_id` / `langfuse_run_path` / `langfuse_sync_mode`。
 
-**两种 Langfuse 的能力差异（必须知道）**：
-- 自建 v3：能拿到 `run_id` → 详情页给 `experiment_url`（`/datasets/{dataset_id}/runs/{run_id}`）。
-- Cloud v4：`GET /datasets/{name}/runs` 已下线（410），只能写 trace 与 run item，
-  `langfuse.experiment_sync=TRACES_ONLY`，页面明确写"没有对比详情页可跳"，不给假链接。
+**链接形态按 Langfuse 主版本分流**（Bridge 探测 `/api/public/health`）：
+
+| 版本 | `experiment_url` | 说明 |
+|---|---|---|
+| v4（内网 4.68 属于这一类） | `/project/{pid}/experiments/results?c=<实验 id>` | 设置基线后自动追加 `&baseline=<基线实验 id>`，**点开即对比视图** |
+| v3 | `/project/{pid}/datasets/{ds}/runs/{run}` | 走 dataset run |
+
+两个必须知道的点：
+
+1. **摄入是异步的**。实测 Cloud 约 10 秒才能查到实验；刚同步完点链接可能看到空页。
+   同步响应里的 `experiment_visible=false` 表示"还没被摄入"，**不是失败**。
+2. **基线的实验 id 来自固化基线那一轮**。若基线还没同步过 Langfuse，链接只会带本轮
+   （页面提示"未设置基线"）；把基线轮也同步一次即可自动带上 `baseline=`。
 
 ### 结论的两个粒度（容易被"顺手统一"改错）
 

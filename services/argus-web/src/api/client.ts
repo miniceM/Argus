@@ -111,6 +111,13 @@ export const api = {
     json<Record<string, unknown>>("/api/v1/experiment-launches/" + encode(id) + "/execute", "POST", {}),
   cancelLaunch: (id: string) =>
     json<Record<string, unknown>>("/api/v1/experiment-launches/" + encode(id) + "/cancel", "POST", {}),
+  /** 手动把本轮同步到 Langfuse（自动同步失败后重试用）；force 会重新提交条目 */
+  syncLaunchToLangfuse: (id: string, force = false) =>
+    json<Record<string, unknown>>(
+      "/api/v1/experiment-launches/" + encode(id) + "/langfuse-sync?force=" + (force ? "true" : "false"),
+      "POST",
+      {},
+    ),
   retryFailedLaunch: (id: string) =>
     json<Record<string, unknown>>(
       "/api/v1/experiment-launches/" + encode(id) + "/retry-failed",

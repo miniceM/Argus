@@ -48,22 +48,58 @@ public class LangfuseLinkService {
         }
 
         /**
-         * @param runPath Bridge 返回的 run 相对路径（`/project/{pid}/datasets/{id}/runs/{run}`），
-         *                未同步时为 null —— 此时不给链接，而不是给一个假地址。
+         * 生成 Langfuse 详情链接。
+         *
+         * <p>两条形态必须分开，不能"拼一个看起来能点的地址"：
+         * <ul>
+         *   <li>v4（内网 4.x / Cloud）：`/project/{pid}/experiments/results?c={experimentId}`，
+         *       带上 `baseline` 就直接是"与基线的对比视图"；</li>
+         *   <li>v3：Bridge 已返回 run 路径，直接拼 base_url 即可。</li>
+         * </ul>
+         *
+         * @param runPath              Bridge 返回的相对路径；未同步时为空
+         * @param syncMode             EXPERIMENT / DATASET_RUN / TRACES_ONLY / NOT_SYNCED
+         * @param experimentId         实验 id（仅 EXPERIMENT 模式有效）
+         * @param baselineExperimentId 基线实验 id；与当前实验相同时忽略（对比自己没有意义）
          */
-        public Map<String, Object> block(String datasetId, String runPath, String syncMode) {
+        public Map<String, Object> block(
+                String datasetId,
+                String runPath,
+                String syncMode,
+                String experimentId,
+                String baselineExperimentId) {
             boolean hasRun = runPath != null && !runPath.isBlank();
+            boolean hasExperiment = "EXPERIMENT".equals(syncMode)
+                    && experimentId != null
+                    && !experimentId.isBlank();
+            boolean hasBaseline = hasExperiment
+                    && baselineExperimentId != null
+                    && !baselineExperimentId.isBlank()
+                    && !baselineExperimentId.equals(experimentId);
+
+            String experimentUrl = null;
+            if (hasExperiment) {
+                experimentUrl = baseUrl + "/project/" + projectId + "/experiments/results?c=" + experimentId
+                        + (hasBaseline ? "&baseline=" + baselineExperimentId : "");
+            } else if (hasRun) {
+                experimentUrl = baseUrl + runPath;
+            }
+
             Map<String, Object> block = new LinkedHashMap<>();
             block.put("base_url", baseUrl);
             block.put("project_id", projectId);
             block.put("project_url", baseUrl + "/project/" + projectId);
             block.put("dataset_url", datasetUrl(datasetId));
-            block.put("experiment_url", hasRun ? baseUrl + runPath : null);
-            String mode = hasRun ? "SYNCED" : (syncMode == null || syncMode.isBlank() ? "NOT_SYNCED" : syncMode);
+            block.put("experiment_url", experimentUrl);
+            block.put("experiment_id", hasExperiment ? experimentId : null);
+            block.put("baseline_experiment_id", hasBaseline ? baselineExperimentId : null);
+            String mode = experimentUrl != null
+                    ? "SYNCED"
+                    : (syncMode == null || syncMode.isBlank() ? "NOT_SYNCED" : syncMode);
             block.put("experiment_sync", mode);
             if ("TRACES_ONLY".equals(mode)) {
                 block.put("experiment_note",
-                        "该 Langfuse 已移除 dataset run 接口（v4），trace 已写入但没有对比详情页可跳");
+                        "trace 已写入，但该 Langfuse 版本没有可跳的实验/运行详情页");
             }
             return block;
         }

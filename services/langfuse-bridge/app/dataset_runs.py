@@ -1,20 +1,23 @@
-"""把 Argus 的一次评测写成 Langfuse Dataset Run。
+"""把 Argus 的一次评测同步成 Langfuse 的"实验运行"。
 
-为什么要有这一层：Langfuse 的"对比详情页"是
-`/project/{project_id}/datasets/{dataset_id}/runs/{run_id}`，其中 `run_id` 只能由
-Langfuse 侧创建（dataset run item 落库后才有）。Java 控制面不直接碰 Langfuse，
-所以由 Bridge 负责：
-1. 为每个条目按给定 trace_id 写一条 trace（见 run_traces.py）；
-2. 建 dataset run item，把 trace 挂到 run 上；
-3. 反查 run_id / dataset_id，返回可拼接的路径。
+两种 Langfuse 版本的路径不同，必须分流（同一份代码要同时服务内网与 Cloud）：
 
-幂等策略：重复创建同一条 run item 会被 Langfuse 拒绝，这里记为 `items_skipped`，
-不当作失败——重试同步时这是正常路径。
+- **v4（含内网 4.68）**：实验由 trace 上的 `langfuse.experiment.*` 属性在摄入时合成，
+  UI 链接是 `/project/{pid}/experiments/results?c=<experiment id>`。
+  v3 的 dataset run 接口在 v4 已废弃（Cloud 直接 410），因此**不再调用**。
+- **v3**：走 `dataset_run_items` + `datasets/{name}/runs` 反查 run_id，
+  链接是 `/project/{pid}/datasets/{ds}/runs/{run}`。
+
+实验 id 的取法：用 run_name 的 sha256 前 16 位（与 Langfuse 自身 16 位 hex 风格一致）。
+**确定性**很重要——同一次 Launch 重复同步会落回同一个实验，条目是覆盖而不是新增，
+所以"同步失败后重试"不会在 Langfuse 里堆出一串重复实验。
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
+from datetime import UTC
 from typing import Any
 
 from .config import Settings
@@ -23,6 +26,13 @@ from .models import DatasetRunRequest, DatasetRunResponse
 from .run_traces import emit_run_traces
 
 logger = logging.getLogger(__name__)
+
+# 服务端主版本号：进程内缓存，避免每次同步都打一次 /health。
+_VERSION_CACHE: dict[str, int] = {}
+
+
+def _experiment_id(run_name: str) -> str:
+    return hashlib.sha256(run_name.encode("utf-8")).hexdigest()[:16]
 
 
 def _project_id(client: Any, settings: Settings) -> str:
@@ -35,17 +45,139 @@ def _project_id(client: Any, settings: Settings) -> str:
     return data[0].id
 
 
-def write_dataset_run(settings: Settings, client: Any, request: DatasetRunRequest) -> DatasetRunResponse:
+def _server_major(client: Any, settings: Settings) -> int:
+    """探测 Langfuse 主版本；失败时按 v4 处理（当前 Cloud 与内网都是 v4）。"""
+    key = (settings.base_url or "").rstrip("/")
+    if key in _VERSION_CACHE:
+        return _VERSION_CACHE[key]
+    major = 4
+    try:
+        health = client.api.health.health(request_options={"max_retries": 0})
+        major = int(str(getattr(health, "version", "4")).split(".")[0])
+    except Exception as exc:  # noqa: BLE001
+        logger.info("无法探测 Langfuse 版本，按 v4 处理: %s", exc)
+    _VERSION_CACHE[key] = major
+    return major
+
+
+def _dataset_id(client: Any, dataset_name: str) -> str | None:
+    """取数据集 id；不存在时返回 None（不阻断同步，只是少了与数据集条目的强关联）。"""
+    try:
+        dataset = client.api.datasets.get(
+            dataset_name=dataset_name, request_options={"max_retries": 0}
+        )
+        return getattr(dataset, "id", None)
+    except Exception as exc:  # noqa: BLE001
+        if getattr(exc, "status_code", None) == 404:
+            logger.info("数据集 %s 在 Langfuse 不存在，实验将以本地 id 关联", dataset_name)
+            return None
+        raise
+
+
+def write_dataset_run(
+    settings: Settings, client: Any, request: DatasetRunRequest
+) -> DatasetRunResponse:
     if not settings.configured:
         raise BridgeError("BRIDGE_NOT_CONFIGURED", "未配置 Langfuse 连接信息", 503)
     if not request.items:
         raise BridgeError("EMPTY_DATASET_RUN", "数据集运行不包含任何条目", 400)
+
+    major = _server_major(client, settings)
+    if major >= 4:
+        return _write_experiment(settings, client, request)
+    return _write_legacy_run(settings, client, request)
+
+
+def _write_experiment(
+    settings: Settings, client: Any, request: DatasetRunRequest
+) -> DatasetRunResponse:
+    """v4：只写 trace（带 experiment 属性），由 Langfuse 摄入时合成实验。"""
+    dataset_id = _dataset_id(client, request.dataset_name)
+    experiment_id = _experiment_id(request.run_name)
 
     traces = emit_run_traces(
         settings,
         run_name=request.run_name,
         environment=request.environment,
         items=request.items,
+        experiment_id=experiment_id,
+        dataset_id=dataset_id,
+        description=request.description,
+    )
+
+    project_id = _project_id(client, settings)
+    visible = _experiment_visible(client, experiment_id)
+    logger.info(
+        "已写入实验 %s（%s 条 trace，dataset=%s，可见=%s）",
+        experiment_id,
+        traces,
+        request.dataset_name,
+        visible,
+    )
+    return DatasetRunResponse(
+        accepted=True,
+        sync_mode="EXPERIMENT",
+        run_name=request.run_name,
+        run_id="",
+        experiment_id=experiment_id,
+        experiment_visible=visible,
+        dataset_id=dataset_id or "",
+        run_url_path=f"/project/{project_id}/experiments/results?c={experiment_id}",
+        traces=traces,
+        items_linked=len(request.items),
+        items_skipped=0,
+        items_failed=0,
+    )
+
+
+def _experiment_visible(
+    client: Any, experiment_id: str, attempts: int = 3, delay_seconds: float = 2.0
+) -> bool:
+    """有界地等一会儿，看实验是否已经被摄入。
+
+    Langfuse 的 OTLP 摄入是异步的（实测 Cloud 约 10 秒才可查）。刚同步完就点链接会看到空页，
+    很容易被误判成"同步失败"。这里最多等 ~4 秒给出提示，**不阻塞**同步结果：
+    返回 False 时链接仍然有效，只是需要等摄入完成。
+    """
+    import time
+    from datetime import datetime, timedelta
+
+    since = datetime.now(UTC) - timedelta(days=1)
+    for attempt in range(attempts):
+        try:
+            page = client.api.experiments.list(
+                from_start_time=since,
+                id=experiment_id,
+                limit=1,
+                request_options={"max_retries": 0},
+            )
+            if getattr(page, "data", None):
+                return True
+        except Exception as exc:  # noqa: BLE001
+            # 老版本 Langfuse 没有 experiments 接口：不影响同步，只是不报可见性
+            logger.debug("实验可见性检查失败: %s", exc)
+            return False
+        if attempt + 1 < attempts:
+            time.sleep(delay_seconds)
+    return False
+
+
+def _write_legacy_run(
+    settings: Settings, client: Any, request: DatasetRunRequest
+) -> DatasetRunResponse:
+    """v3：写 trace + dataset run item，再反查 run_id 拼详情页链接。"""
+    dataset_id = _dataset_id(client, request.dataset_name)
+    if not dataset_id:
+        raise BridgeError("DATASET_NOT_FOUND", "Langfuse 中找不到该数据集", 404)
+
+    traces = emit_run_traces(
+        settings,
+        run_name=request.run_name,
+        environment=request.environment,
+        items=request.items,
+        experiment_id=_experiment_id(request.run_name),
+        dataset_id=dataset_id,
+        description=request.description,
     )
 
     linked = 0
@@ -66,36 +198,28 @@ def write_dataset_run(settings: Settings, client: Any, request: DatasetRunReques
             linked += 1
         except Exception as exc:  # noqa: BLE001
             status = getattr(exc, "status_code", None)
-            # 400/409/422：条目已存在或不可再绑定；
-            # 410：该 Langfuse 已移除 run item 接口（v4）——同样不是"这条数据坏了"。
+            # 400/409/422：条目已存在或不可再绑定；410：该版本已移除该接口。
+            # 都不是"这条数据坏了"，重试同步时属正常路径。
             if status in (400, 409, 410, 422):
-                # 已存在（重试同步）或条目不可再绑定：跳过，不掩盖真实失败计数
                 skipped += 1
             else:
                 failed += 1
                 logger.warning("dataset run item 写入失败: status=%s", status)
-
-    dataset = client.api.datasets.get(dataset_name=request.dataset_name, request_options={"max_retries": 0})
-    dataset_id = getattr(dataset, "id", None)
-    if not dataset_id:
-        raise BridgeError("DATASET_NOT_FOUND", "Langfuse 中找不到该数据集", 404)
 
     try:
         runs = client.api.datasets.get_runs(
             dataset_name=request.dataset_name, limit=100, request_options={"max_retries": 0}
         )
     except Exception as exc:  # noqa: BLE001
-        # Langfuse Cloud v4 已移除 v3 的 dataset run 接口（410 LANGFUSE_V3_API_REMOVED）。
-        # 自建 v3 仍然支持。此处不把整次同步判为失败：trace 已经写进去了，
-        # 只是没有"对比详情页"可跳，调用方需要知道这个差异。
-        status = getattr(exc, "status_code", None)
-        if status == 410:
+        # v4 上该接口已下线（410），理论上走不到这里；留作最后兜底。
+        if getattr(exc, "status_code", None) == 410:
             return DatasetRunResponse(
                 accepted=True,
                 sync_mode="TRACES_ONLY",
                 unsupported_reason="LANGFUSE_V3_API_REMOVED",
                 run_name=request.run_name,
                 run_id="",
+                experiment_id=_experiment_id(request.run_name),
                 dataset_id=dataset_id,
                 run_url_path="",
                 traces=traces,
@@ -104,16 +228,20 @@ def write_dataset_run(settings: Settings, client: Any, request: DatasetRunReques
                 items_failed=failed,
             )
         raise
-    run = next((row for row in (getattr(runs, "data", None) or []) if row.name == request.run_name), None)
+
+    run = next(
+        (row for row in (getattr(runs, "data", None) or []) if row.name == request.run_name), None
+    )
     if run is None:
-        # 条目全被跳过且 run 从未建成功时会出现：说明这次同步没有产生任何可用证据
+        # 条目全被跳过且 run 从未建成功时会出现：这次同步没有产生任何可用证据
         if linked == 0 and skipped > 0:
             return DatasetRunResponse(
+                accepted=False,
                 sync_mode="TRACES_ONLY",
                 unsupported_reason="RUN_NOT_CREATED",
-                accepted=False,
                 run_name=request.run_name,
                 run_id="",
+                experiment_id=_experiment_id(request.run_name),
                 dataset_id=dataset_id,
                 run_url_path="",
                 traces=traces,
@@ -126,8 +254,10 @@ def write_dataset_run(settings: Settings, client: Any, request: DatasetRunReques
     project_id = _project_id(client, settings)
     return DatasetRunResponse(
         accepted=failed == 0,
+        sync_mode="DATASET_RUN",
         run_name=request.run_name,
         run_id=run.id,
+        experiment_id=_experiment_id(request.run_name),
         dataset_id=dataset_id,
         run_url_path=f"/project/{project_id}/datasets/{dataset_id}/runs/{run.id}",
         traces=traces,

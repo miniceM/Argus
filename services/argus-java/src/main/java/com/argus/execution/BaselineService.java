@@ -91,6 +91,23 @@ public class BaselineService {
         return baselines.find(agentId, environment).map(BaselineRepository.BaselineRow::launchId).orElse(null);
     }
 
+    /**
+     * 基线那一轮的 Langfuse 实验 id（没有基线、或基线还没同步时为空）。
+     *
+     * <p>用途：跳 Langfuse 时带 `baseline=...`，打开就是"当前评测 vs 基线"的对比页，
+     * 省掉在 Langfuse 里再手选一次参照物。
+     */
+    public String baselineExperimentId(String agentId, String environment) {
+        String launchId = baselineLaunchId(agentId, environment);
+        if (launchId == null) {
+            return null;
+        }
+        return launches.langfuseRun(launchId)
+                .map(LaunchRepository.LangfuseRun::experimentId)
+                .filter(id -> !id.isBlank())
+                .orElse(null);
+    }
+
     private Map<String, Object> view(BaselineRepository.BaselineRow row) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("agent_id", row.agentId());

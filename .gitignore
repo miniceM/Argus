@@ -17,6 +17,7 @@ examples/flowise/.runtime/
 # 重构期本地数据（不提交）
 /task/
 services/argus-java/target/
+services/argus-demo-java/target/
 .workbuddy/
 services/argus-web/node_modules/
 services/argus-web/dist/

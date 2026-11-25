@@ -99,6 +99,18 @@ dev-all:
 dev-all-check:
 	python3 scripts/serve_all.py --check
 
+# Java Demo：调 LLM 并把 trace 经 Bridge 报到 Langfuse（业务侧零 Langfuse SDK）
+# 默认离线 LLM（固定话术），保证没有模型 key 也能验证 trace 链路。
+demo-java-build:
+	cd services/argus-demo-java && mvn -q -DskipTests package
+
+demo-java-run:
+	cd services/argus-demo-java && DEMO_LLM_FAKE=$${DEMO_LLM_FAKE:-true} java -jar target/argus-demo-java-0.1.0.jar
+
+# 闭环验证：对话 → 上报 → 经 Bridge 回读两个观测（需 demo 与 bridge 都在运行）
+demo-java-check:
+	services/langfuse-bridge/.venv/bin/python scripts/demo_java_check.py
+
 # 真机 Langfuse 冒烟（读 .env.langfuse，只读、只输出掩码）
 langfuse-smoke:
 	python3 scripts/smoke_langfuse.py

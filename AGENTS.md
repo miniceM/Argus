@@ -119,6 +119,7 @@ CI/CD    = 构建/部署/灰度/回滚与最终发布授权
 | Langfuse Bridge（重构 A 模块） | `services/langfuse-bridge/` | Python 3.12+ / FastAPI / Langfuse SDK | `app/gateway.py`、`docs/langfuse-bridge-api.md` |
 | Java 控制面（重构 B 模块） | `services/argus-java/` | Java 21 / Spring Boot 3.4 / Maven | `pom.xml`、`docs/refactor/roadmap.md` |
 | 控制面前端（重构 B 前端） | `services/argus-web/` | Vue 3 / Vite / TypeScript / Vitest | `src/api/types.ts`、`services/argus-web/README.md` |
+| Java 接入示例 | `services/argus-demo-java/` | Java 21 / Spring Boot / OTel SDK | `pom.xml`、`README.md`（示例，不入发布包；只引 OTel 不引 Langfuse SDK） |
 | Console（管理前端） | `services/console/` | TypeScript / React / Vite / Vitest / Playwright / pnpm | `src/features/`、`e2e/` |
 | Demo Agent（被测样例） | `services/demo-agent/` | Python / FastAPI | `services/demo-agent/app.py` |
 | Langfuse i18n 镜像 | `deploy/langfuse/` | Dockerfile / Patch / Node 脚本 | `deploy/langfuse/README.md` |

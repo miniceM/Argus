@@ -1,0 +1,31 @@
+server:
+  port: ${DEMO_PORT:8081}
+
+spring:
+  application:
+    name: argus-demo-java
+  jackson:
+    # 对外统一 snake_case：和 Bridge / Runner 的 JSON 风格一致
+    property-naming-strategy: SNAKE_CASE
+
+demo:
+  # trace 出口：默认走 Bridge（B 只认 127.0.0.1，且 Bridge 是唯一出网口）
+  otel:
+    endpoint: ${DEMO_OTEL_ENDPOINT:http://127.0.0.1:8099/api/v1/otlp/projections}
+    timeout-ms: ${DEMO_OTEL_TIMEOUT_MS:10000}
+  llm:
+    # 任何 OpenAI 兼容端点：OpenAI / DeepSeek / vLLM / Ollama（/v1）都行
+    base-url: ${DEMO_LLM_BASE_URL:https://api.openai.com/v1}
+    api-key: ${DEMO_LLM_API_KEY:}
+    model: ${DEMO_LLM_MODEL:gpt-4o-mini}
+    temperature: ${DEMO_LLM_TEMPERATURE:0.2}
+    max-tokens: ${DEMO_LLM_MAX_TOKENS:256}
+    timeout-seconds: ${DEMO_LLM_TIMEOUT_SECONDS:60}
+    # 无 key / 离线联调时置 true：返回固定话术，trace 链路仍然真实上报
+    fake: ${DEMO_LLM_FAKE:false}
+  env: ${DEMO_ENV:poc}
+  release: ${DEMO_RELEASE:demo-java-0.1.0}
+
+logging:
+  level:
+    com.argus.demo: INFO

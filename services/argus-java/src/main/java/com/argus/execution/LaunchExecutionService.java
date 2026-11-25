@@ -175,6 +175,12 @@ public class LaunchExecutionService {
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("launch_id", launchId);
+        // 对比页与详情页都要用这两项定位"这是哪个 agent 在哪个数据集上的一轮"
+        result.put("agent_id", launch.agentId());
+        result.put("agent_version", launch.agentVersion());
+        result.put("dataset_name", launch.datasetName());
+        result.put("snapshot_digest", launch.snapshotDigest());
+        result.put("environment", launch.environment());
         result.put("status", launchStatus);
         result.put("items", items);
         result.put("succeeded", executions.countByStatus(launchId, "succeeded"));

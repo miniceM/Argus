@@ -30,7 +30,8 @@ Argus 控制面的 Java 实现（JDK 21 + Spring Boot 3.4）。业务逻辑归�
 | `POST /api/v1/experiment-launches/{id}/execute` | 触发执行（FROZEN → RUNNING，异步） |
 | `POST /api/v1/experiment-launches/{id}/cancel` | 取消（FROZEN 直接 CANCELLED；RUNNING 转 CANCELLING） |
 | `POST /api/v1/experiment-launches/{id}/retry-failed` | 只重跑失败项（成功条目与评分保留；终态才可重跑） |
-| `GET /api/v1/experiment-launches/{id}/execution` | 逐条执行状态、尝试次数、trace 与错误码 |
+| `GET /api/v1/experiment-launches/{id}/execution` | 逐条执行状态、尝试次数、trace 与错误码；附 Langfuse 深链 |
+| `POST /api/v1/launch-comparisons` | 同一 Agent 多轮横评（2–5 个），先校验可比性再比数值 |
 
 ### 桥接端点（只读转发，Langfuse 交互全部在 A）
 
@@ -229,6 +230,26 @@ method / path / 请求体 / Content-Type / traceparent，以及失败重试次�
 - 一个事务里完成：终态 → `QUEUED`（代际 +1、清空旧结论）→ 删除失败项的旧评分 → 失败项重置为 `pending`（attempt 计数清零、旧 Attempt 删除）。
 - 成功条目连同它们的评分原样保留，**不重调 Agent**；因此不会出现"为了重跑一条把全部重打一遍"。
 - 没有失败项时返回 `409 NO_FAILED_ITEMS`，避免空转入队。
+
+### 横向对比与 Langfuse 深链
+
+**横评**（`POST /api/v1/launch-comparisons`，body `{"launch_ids":[...], "baseline_launch_id":"可选"}`）：
+
+- 只比**可比的**：同一 `agent_id`、同一数据集快照（`dataset_name` + `snapshot_digest`）、
+  同一 `environment`、同一指标集合（按冻结策略的规则 id 判断）。任一不满足直接 `409 COMPARISON_INCOMPARABLE`，
+  理由放在 `message` 里；不把不可比的数字并排展示。
+- 默认第一个为基线；每个条目给出 `regressed` / `improved` / `same` / `unknown`。
+  `unknown` 单独标记：证据不足与质量不合格是两件事，不能算"变好/变坏"。
+- 每个 Launch 返回 `pass/fail/unknown` 计数与各指标均值（`score_means`，仅数值型参与）。
+- 结论复用 `GET .../execution` 的判定结果，不另写一套判定。
+- 上限 5 个：再多页面读不动，也超出"同一 Agent 横评"的实际用法。
+
+**深链**：`GET .../execution` 会附 `langfuse` 块（`project_url`、`dataset_url`）与每条用例的
+`trace_url`。取的是 Bridge 当前配置的 project（`project_id` + `base_url`，都是标识不是密钥），
+缓存 60 秒；Bridge 未配置/不可用时整块缺省，不影响详情接口本身。
+
+> **单项目口径**：Java 侧还没有"每个 Agent 绑定自己的 Langfuse 项目"，多项目接入需要先补
+> Agent 级绑定（Python 版有 `langfuse_connection`）。不要把当前实现说成支持多项目。
 
 ### 结论的两个粒度（容易被"顺手统一"改错）
 

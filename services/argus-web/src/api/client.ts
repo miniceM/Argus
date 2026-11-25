@@ -1,5 +1,6 @@
 import { useCredentials } from "../stores/credentials";
 import type {
+  ComparisonResult,
   AgentList,
   AgentVersionList,
   AgentVersionView,
@@ -117,6 +118,9 @@ export const api = {
     ),
   execution: (id: string) =>
     request<ExecutionStatus>("/api/v1/experiment-launches/" + encode(id) + "/execution"),
+  /** 同 Agent 多轮横评；后端会先校验可比性（数据集快照/环境/指标集合） */
+  compareLaunches: (body: { launch_ids: string[]; baseline_launch_id?: string }) =>
+    json<ComparisonResult>("/api/v1/launch-comparisons", "POST", body),
 };
 
 export function describeError(error: unknown): string {

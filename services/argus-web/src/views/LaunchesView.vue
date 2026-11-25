@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { api, describeError } from "../api/client";
-import type { AgentView, EvaluatorSummary, ExecutionStatus, LaunchView } from "../api/types";
+import type {
+  AgentView,
+  ComparisonResult,
+  EvaluatorSummary,
+  ExecutionStatus,
+  LaunchView,
+} from "../api/types";
 
 const agents = ref<AgentView[]>([]);
 const versions = ref<string[]>([]);
@@ -11,6 +17,11 @@ const detail = ref<LaunchView | null>(null);
 
 const execution = ref<ExecutionStatus | null>(null);
 let pollTimer: number | null = null;
+
+// 横向对比：勾选 2–5 个任务，后端先校验可比性再比数值
+const selected = ref<string[]>([]);
+const comparison = ref<ComparisonResult | null>(null);
+const comparing = ref(false);
 
 const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
@@ -170,6 +181,37 @@ async function retryFailed() {
   }
 }
 
+function toggleCompare(id: string) {
+  const list = selected.value;
+  selected.value = list.includes(id) ? list.filter((value) => value !== id) : [...list, id];
+}
+
+async function compareSelected() {
+  comparing.value = true;
+  error.value = null;
+  try {
+    comparison.value = await api.compareLaunches({ launch_ids: [...selected.value] });
+  } catch (cause) {
+    comparison.value = null;
+    error.value = describeError(cause);
+  } finally {
+    comparing.value = false;
+  }
+}
+
+function conclusionClass(conclusion: string): string {
+  if (conclusion === "pass") return "ok";
+  if (conclusion === "fail") return "warn";
+  return "muted";
+}
+
+function baselineName(): string {
+  const baseline = comparison.value?.launches.find(
+    (item) => item.launch_id === comparison.value?.baseline_launch_id,
+  );
+  return baseline ? `${baseline.name}（${baseline.agent_version}）` : "—";
+}
+
 onUnmounted(stopPolling);
 
 onMounted(bootstrap);
@@ -251,25 +293,86 @@ onMounted(bootstrap);
     <h2>已冻结（{{ launches.length }}）</h2>
     <p v-if="loading" class="muted">加载中…</p>
     <p v-else-if="launches.length === 0" class="muted">还没有评测任务。</p>
-    <table v-else>
+    <template v-else>
+      <div class="row" style="align-items: center; margin-bottom: 8px">
+        <button :disabled="selected.length < 2 || selected.length > 5 || comparing" @click="compareSelected">
+          {{ comparing ? "对比中…" : `对比选中（${selected.length}）` }}
+        </button>
+        <p class="muted" style="margin: 0; flex: 1">
+          勾选 2–5 个同一 Agent 的任务；数据集快照、环境、指标集合不同会被拒绝——不可比的数字不并排展示。
+        </p>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 36px"></th>
+            <th>名称</th>
+            <th>Agent</th>
+            <th>环境</th>
+            <th>状态</th>
+            <th>结论</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in launches" :key="item.id">
+            <td>
+              <input
+                type="checkbox"
+                :checked="selected.includes(item.id)"
+                :aria-label="`选择 ${item.name}`"
+                @change="toggleCompare(item.id)"
+              />
+            </td>
+            <td>{{ item.name }}</td>
+            <td class="mono">{{ item.agent_id }}:{{ item.agent_version }}</td>
+            <td>{{ item.environment }}</td>
+            <td><span class="badge ok">{{ item.status }}</span></td>
+            <td><span class="badge muted">{{ item.quality_conclusion }}</span></td>
+            <td><button class="ghost" @click="open(item)">查看冻结</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
+  </div>
+
+  <div v-if="comparison" class="card">
+    <div class="row" style="align-items: center; margin-bottom: 6px">
+      <h2 style="margin: 0; flex: 1">
+        横向对比 · {{ comparison.agent_id }} · {{ comparison.dataset_name }}
+      </h2>
+      <span class="badge muted">环境 {{ comparison.environment }}</span>
+    </div>
+    <p class="muted" style="margin-top: 0">
+      基线 {{ baselineName() }} · 快照 {{ comparison.snapshot_digest.slice(0, 12) }}… ·
+      回归 {{ comparison.summary.regressed.length }} 条 · 改善 {{ comparison.summary.improved.length }} 条 ·
+      新增证据不足 {{ comparison.summary.newly_unknown.length }} 条
+    </p>
+    <table>
       <thead>
         <tr>
-          <th>名称</th>
-          <th>Agent</th>
-          <th>环境</th>
-          <th>状态</th>
-          <th>结论</th>
-          <th></th>
+          <th>用例</th>
+          <th v-for="launch in comparison.launches" :key="launch.launch_id">
+            {{ launch.agent_version }}
+            <span class="muted" style="font-weight: normal">
+              · {{ launch.pass }}P/{{ launch.fail }}F/{{ launch.unknown }}U · {{ launch.quality_conclusion }}
+            </span>
+          </th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="item in launches" :key="item.id">
-          <td>{{ item.name }}</td>
-          <td class="mono">{{ item.agent_id }}:{{ item.agent_version }}</td>
-          <td>{{ item.environment }}</td>
-          <td><span class="badge ok">{{ item.status }}</span></td>
-          <td><span class="badge muted">{{ item.quality_conclusion }}</span></td>
-          <td><button class="ghost" @click="open(item)">查看冻结</button></td>
+        <tr v-for="row in comparison.items" :key="row.dataset_item_id">
+          <td class="mono">{{ row.dataset_item_id }}</td>
+          <td v-for="cell in row.cells" :key="cell.launch_id">
+            <span class="badge" :class="conclusionClass(cell.conclusion)">{{ cell.conclusion }}</span>
+            <span
+              v-if="cell.delta !== 'baseline' && cell.delta !== 'same'"
+              class="muted"
+              style="margin-left: 4px"
+            >
+              {{ cell.delta === "regressed" ? "↓ 回归" : cell.delta === "improved" ? "↑ 改善" : "? 不可判" }}
+            </span>
+          </td>
         </tr>
       </tbody>
     </table>
@@ -345,6 +448,13 @@ onMounted(bootstrap);
       <p v-if="execution.quality_decision && execution.quality_decision.unknown_reasons.length" class="muted">
         证据不足：{{ execution.quality_decision.unknown_reasons.join("；") }}
       </p>
+      <p v-if="execution.langfuse" class="muted">
+        Langfuse：
+        <a :href="execution.langfuse.project_url" target="_blank" rel="noreferrer">项目</a>
+        <span v-if="execution.langfuse.dataset_url">
+          · <a :href="execution.langfuse.dataset_url" target="_blank" rel="noreferrer">本轮数据集</a>
+        </span>
+      </p>
       <table>
         <thead>
           <tr>
@@ -365,7 +475,12 @@ onMounted(bootstrap);
             </td>
             <td>{{ item.attempts }}</td>
             <td>{{ item.duration_ms ?? "—" }} ms</td>
-            <td class="mono">{{ item.trace_id ? item.trace_id.slice(0, 12) + "…" : "—" }}</td>
+            <td class="mono">
+              <a v-if="item.trace_url" :href="item.trace_url" target="_blank" rel="noreferrer">
+                {{ item.trace_id ? item.trace_id.slice(0, 12) + "…" : "trace" }} ↗
+              </a>
+              <span v-else>{{ item.trace_id ? item.trace_id.slice(0, 12) + "…" : "—" }}</span>
+            </td>
             <td>
               <span v-for="score in item.evaluations ?? []" :key="score.evaluator_id" class="badge muted"
                     style="margin-right: 4px">

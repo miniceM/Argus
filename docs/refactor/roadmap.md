@@ -448,6 +448,20 @@ Python 替换 `executor.CredentialService`），只对拍最终拼出的出站�
 - 成功条目与评分保留，不重调 Agent；无失败项返回 `409 NO_FAILED_ITEMS`。
 - 前端 `/launches` 在终态且有失败项时出现「重跑失败项（n）」按钮。
 
+### 横向对比 v1 与 Langfuse 深链（2026-11-25）
+
+Python 版的"同一 Agent 多次评测横评 + 跳 Langfuse 看详情"，在 Java 侧先补了**最小可用**的一层：
+
+- `POST /api/v1/launch-comparisons`：2–5 个同 Agent 的 Launch 对比。先校验可比性
+  （同数据集快照 / 同环境 / 同指标集合），再按基线给 `regressed/improved/same/unknown`；
+  每轮输出 `pass/fail/unknown` 与指标均值。**不可比就直接拒绝**，不并排展示。
+- `GET .../execution` 增加 `langfuse` 块（项目/数据集链接）与每条用例 `trace_url`；
+  取自 Bridge 当前 project，缓存 60 秒，取不到就不展示。
+
+**与 Python 的差距（明确不宣称等价）**：Python 有 Agent 级 `langfuse_connection`（多项目绑定）、
+持久化 Baseline 绑定、`/comparison` 与逐用例对比接口、Release Gate。Java 目前是**临时选中对比**，
+不是基线体系；`P4-b-2`（Baseline/ReleaseGate）仍未启动。
+
 ### P5 · 收口
 
 - Console / CLI 指向 Java API；Python Runner 降级为 A 模块（只保留 Langfuse I/O）。

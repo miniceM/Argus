@@ -1,6 +1,8 @@
 package com.argus.web;
 
+import com.argus.bridge.LangfuseLinkService;
 import com.argus.execution.LaunchExecutionService;
+import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,9 +23,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class ExecutionController {
 
     private final LaunchExecutionService execution;
+    private final LangfuseLinkService links;
 
-    public ExecutionController(LaunchExecutionService execution) {
+    public ExecutionController(LaunchExecutionService execution, LangfuseLinkService links) {
         this.execution = execution;
+        this.links = links;
     }
 
     @PostMapping("/execute")
@@ -49,8 +53,32 @@ public class ExecutionController {
         return execution.retryFailed(launchId);
     }
 
+    /**
+     * 执行详情。
+     *
+     * <p>顺带附上 Langfuse 深链：`langfuse.dataset_url` 指向本轮数据集，
+     * 每条用例的 `trace_url` 指向它自己的 trace。链接取不到（Bridge 未配置/不可用）时
+     * 整个块缺省，不影响详情本身——"看不了详情"不该让评测结果接口失败。
+     */
     @GetMapping("/execution")
     public Map<String, Object> status(@PathVariable String launchId) {
-        return execution.status(launchId);
+        Map<String, Object> body = execution.status(launchId);
+        LangfuseLinkService.Links resolved = links.links();
+        if (resolved == null) {
+            return body;
+        }
+        String datasetName = body.get("dataset_name") == null ? null : String.valueOf(body.get("dataset_name"));
+        body.put("langfuse", resolved.block(datasetName));
+        if (body.get("items") instanceof List<?> items) {
+            for (Object raw : items) {
+                if (raw instanceof Map<?, ?> map) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> item = (Map<String, Object>) map;
+                    Object traceId = item.get("trace_id");
+                    item.put("trace_url", traceId == null ? null : resolved.traceUrl(String.valueOf(traceId)));
+                }
+            }
+        }
+        return body;
     }
 }

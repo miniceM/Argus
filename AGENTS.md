@@ -242,6 +242,9 @@ Vite 用 `--strictPort` 防止端口漂移导致验收连错实例。
   对外说明里宣称两者等价。
 - 改动 `retry-failed` 语义（重置范围、终态判定、评分清理）后 MUST 同步 `LaunchExecutionTest`：
   它钉住"成功条目保留、attempt 计数清零、无失败项 409"三条边界。
+- 横评的可比性规则（同 Agent / 同数据集快照 / 同环境 / 同指标集合）与 `delta` 语义
+  MUST 与 `LaunchComparisonServiceTest` 同步；不可比时必须拒绝，禁止把不同快照或不同指标集合
+  的数字并排展示。`unknown` 不得被标记为 improved/regressed。
 - 执行队列用**数据库租约**（条件更新抢占 + `lease_token` 写回校验），不引入 Redis 等第二套调度；
   改动队列语义时 MUST 同步 `ExecutionQueueTest`（抢占互斥、过期接管、迟到写入被拒）。
 - 租约时长 MUST 大于单次调用可能耗时（`timeout_seconds × (max_retries+1)` + 余量），

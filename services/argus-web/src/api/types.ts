@@ -173,6 +173,8 @@ export interface ExecutionItem {
   error_message: string | null;
   duration_ms: number | null;
   trace_id: string | null;
+  /** Langfuse trace 深链；Bridge 未配置/不可用时为 null */
+  trace_url?: string | null;
   output: unknown;
   evaluations?: EvaluationResultView[];
 }
@@ -193,4 +195,48 @@ export interface ExecutionStatus {
     unknown_reasons: string[];
     violations: string[];
   } | null;
+  /** 仅当 Bridge 能解析出 Langfuse 项目时出现 */
+  langfuse?: {
+    base_url: string;
+    project_id: string;
+    project_url: string;
+    dataset_url: string | null;
+  } | null;
+}
+
+/** 同 Agent 多次评测横评：一个单元格 = 某条用例在某轮的表现 */
+export interface ComparisonCell {
+  launch_id: string;
+  status: string | null;
+  conclusion: string;
+  scores: Record<string, unknown>;
+  delta: "baseline" | "same" | "regressed" | "improved" | "unknown";
+}
+
+export interface ComparisonLaunch {
+  launch_id: string;
+  name: string;
+  agent_version: string;
+  status: string;
+  quality_conclusion: string;
+  pass: number;
+  fail: number;
+  unknown: number;
+  score_means: Record<string, number>;
+}
+
+export interface ComparisonResult {
+  agent_id: string;
+  dataset_name: string;
+  snapshot_digest: string;
+  environment: string;
+  baseline_launch_id: string;
+  launches: ComparisonLaunch[];
+  items: { dataset_item_id: string; cells: ComparisonCell[] }[];
+  summary: {
+    regressed: string[];
+    improved: string[];
+    newly_unknown: string[];
+    evaluators: string[];
+  };
 }

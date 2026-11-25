@@ -269,6 +269,30 @@ class AgentInvokerTest {
         assertThat(outcome.attempts()).isEmpty();
     }
 
+    @Test
+    @DisplayName("不向被测服务发 h2c 升级头（uvicorn 会判成 Unsupported upgrade 并回 422）")
+    void doesNotAttemptH2cUpgrade() throws Exception {
+        AtomicReference<String> upgrade = new AtomicReference<>();
+        AtomicInteger calls = new AtomicInteger();
+        start(exchange -> {
+            calls.incrementAndGet();
+            upgrade.set(exchange.getRequestHeaders().getFirst("Upgrade"));
+            // 模拟 uvicorn/h11：收到明文 HTTP/2 升级就拒绝
+            if (exchange.getRequestHeaders().getFirst("Upgrade") != null) {
+                respond(exchange, 422, "{\"detail\":\"Unsupported upgrade request\"}");
+                return;
+            }
+            respond(exchange, 200, "{\"reply\":\"ok\"}");
+        });
+
+        AgentInvoker.Outcome outcome = invoker.invoke(
+                profile("/invoke", 0), mapper.readTree("{\"sessionId\":\"s\",\"user_message\":\"hi\"}"));
+
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(upgrade.get()).isNull();
+        assertThat(outcome.success()).isTrue();
+    }
+
     // ---- 夹具 ----
 
     private AgentInvoker.Profile profile(String path, int retries) {

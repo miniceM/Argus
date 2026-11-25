@@ -56,10 +56,11 @@ TRACEPARENT = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-01$")
 COMPARED_HEADERS = ("content-type", "traceparent", "authorization")
 
 # 认证场景比较"全部非客户端默认头"，以覆盖任意自定义业务头（X-Api-Key 等）。
-# upgrade / http2-settings 是 JDK HttpClient 的明文 HTTP/2 协商头，同样属于客户端行为。
+# 注意：`Upgrade` / `HTTP2-Settings` 不在此列 —— Java 曾对明文地址尝试 h2c 升级，
+# 被 uvicorn 判成非法请求回 422；现在 AgentInvoker 固定 HTTP/1.1，这两个头一旦出现
+# 就是回归，必须让对拍报出来。
 CLIENT_DEFAULT_HEADERS = frozenset(
-    {"host", "content-length", "connection", "accept", "accept-encoding", "user-agent",
-     "upgrade", "http2-settings"}
+    {"host", "content-length", "connection", "accept", "accept-encoding", "user-agent"}
 )
 
 

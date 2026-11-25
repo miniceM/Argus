@@ -125,6 +125,10 @@ public class AgentInvoker {
     private final HttpClient client = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NEVER)
             .connectTimeout(Duration.ofSeconds(10))
+            // 固定 HTTP/1.1：JDK 默认对明文地址尝试 h2c 升级（发送 Upgrade / HTTP2-Settings），
+            // uvicorn(h11) 会把它判成 "Unsupported upgrade request" 并丢弃请求体，
+            // 表现为被测 Agent 返回 422。Python 侧 httpx 只发 HTTP/1.1，这里必须对齐。
+            .version(HttpClient.Version.HTTP_1_1)
             .build();
 
     /** 容器入口：显式标注，避免与测试用的三参构造器让 Spring 无法判断该用哪个。 */

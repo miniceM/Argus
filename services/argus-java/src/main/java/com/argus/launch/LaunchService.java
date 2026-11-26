@@ -119,8 +119,10 @@ public class LaunchService {
                 OffsetDateTime.now(ZoneOffset.UTC)));
 
         List<EvaluatorDefinition> selected = selectEvaluators(request.evaluatorIds());
-        List<EvaluatorBinding> bindings =
-                selected.stream().map(definition -> EvaluatorBinding.freeze(definition, runnerPayload)).toList();
+        List<EvaluatorBinding> bindings = new ArrayList<>(
+                selected.stream().map(definition -> EvaluatorBinding.freeze(definition, runnerPayload)).toList());
+        // 托管评分是"只采纳、不执行"，与内置指标并列进入冻结指标集合，才能参与判定与门禁。
+        bindings.addAll(managedBindings(request.managedScores(), runnerPayload, bindings));
 
         QualityPolicy policy = buildPolicy(request.qualityPolicy(), bindings);
         int maxConcurrency = resolveConcurrency(request.maxConcurrency(), spec);
@@ -204,6 +206,55 @@ public class LaunchService {
                             "EVALUATOR_UNKNOWN", "未知的评测指标: " + id + "（可用值见 /api/v1/evaluators）")));
         }
         return selected;
+    }
+
+    /**
+     * 把请求里的托管评分转成冻结绑定。
+     *
+     * <p>三条校验：id 不能与内置指标重名（否则评分表唯一约束会冲突）、`score_name` 必填
+     * （否则无从在 Langfuse 上定位分数）、`rule_id` 可选但强烈建议——它是防串的唯一依据。
+     */
+    private List<EvaluatorBinding> managedBindings(
+            List<CreateLaunchRequest.ManagedScoreRequest> requested,
+            Map<String, Object> runner,
+            List<EvaluatorBinding> existing) {
+        if (requested == null || requested.isEmpty()) {
+            return List.of();
+        }
+        java.util.Set<String> used = new java.util.HashSet<>();
+        existing.forEach(binding -> used.add(binding.evaluatorId()));
+
+        List<EvaluatorBinding> result = new ArrayList<>();
+        for (CreateLaunchRequest.ManagedScoreRequest raw : requested) {
+            String evaluatorId = requireText(raw.evaluatorId(), "managed_scores[].evaluator_id");
+            if (!used.add(evaluatorId)) {
+                throw ApiException.badRequest("EVALUATOR_DUPLICATE", "评测指标 id 重复: " + evaluatorId);
+            }
+            String scoreName = blankToNull(raw.scoreName());
+            if (scoreName == null) {
+                throw ApiException.badRequest(
+                        "MANAGED_SCORE_NAME_REQUIRED", "managed_scores[].score_name 不能为空");
+            }
+            String resultType = blankToNull(raw.resultType()) == null
+                    ? "numeric"
+                    : raw.resultType().strip().toLowerCase(java.util.Locale.ROOT);
+            Map<String, Object> params = new LinkedHashMap<>();
+            params.put("score_name", scoreName);
+            if (blankToNull(raw.ruleId()) != null) {
+                params.put("rule_id", raw.ruleId().strip());
+            }
+            params.put("operator", blankToNull(raw.operator()) == null ? ">=" : raw.operator().strip());
+
+            result.add(EvaluatorBinding.managed(
+                    evaluatorId,
+                    resultType,
+                    raw.threshold() == null ? 0.5 : raw.threshold(),
+                    blankToNull(raw.direction()) == null ? "higher_is_better" : raw.direction().strip(),
+                    raw.critical() != null && raw.critical(),
+                    params,
+                    runner));
+        }
+        return result;
     }
 
     private QualityPolicy buildPolicy(

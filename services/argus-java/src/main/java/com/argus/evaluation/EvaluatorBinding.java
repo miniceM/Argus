@@ -98,6 +98,69 @@ public record EvaluatorBinding(
                 bindingId);
     }
 
+    public static final String EXECUTOR_MANAGED = "langfuse_managed";
+    public static final String REASON_MANAGED_NOT_EXECUTED = "MANAGED_SCORE_NOT_EXECUTED_BY_ARGUS";
+
+    /**
+     * 托管评分绑定：Argus 不执行它，只从 Langfuse 读该 Rule 产出的 EVAL Score 并采纳为证据。
+     *
+     * <p>状态仍标 `FROZEN_SEMANTICS_PENDING_EXECUTOR` + `release_eligible=false`：
+     * "能采纳 Langfuse 的分数"不等于"Argus 能独立复现这个测量"。把这两件事标成一样，
+     * 会让发布门禁误以为该指标的证据是本地可复算的。
+     */
+    public static EvaluatorBinding managed(
+            String evaluatorId,
+            String resultType,
+            double threshold,
+            String direction,
+            boolean critical,
+            Map<String, Object> params,
+            Map<String, Object> runner) {
+        String version = "1.0.0";
+        String scoreName = String.valueOf(params.getOrDefault("score_name", evaluatorId));
+
+        Map<String, Object> artifact = new LinkedHashMap<>();
+        artifact.put("kind", "managed_score");
+        artifact.put("locator", "langfuse:score:" + scoreName);
+        artifact.put("runtime", "langfuse");
+        artifact.put("dependencies", List.of());
+
+        Map<String, Object> seed = new LinkedHashMap<>();
+        seed.put("evaluator_id", evaluatorId);
+        seed.put("version", version);
+        seed.put("params", params);
+        seed.put("runner", runner);
+        // 托管评分没有 catalog 定义，但 binding 的 content_digest 仍需要一个稳定来源：
+        // 用 score_name / rule_id / 参数算摘要——它们变了，测量语义就确实变了。
+        String definitionDigest = PythonJson.digestRaw(seed);
+        String bindingId = "bind_" + definitionDigest
+                .substring("sha256:".length(), "sha256:".length() + 16);
+
+        return new EvaluatorBinding(
+                evaluatorId,
+                version,
+                "item",
+                resultType,
+                threshold,
+                direction,
+                critical,
+                Map.of(),
+                Map.of(),
+                params,
+                definitionDigest,
+                "langfuse:score:" + scoreName,
+                EXECUTOR_MANAGED,
+                artifact,
+                null,
+                null,
+                runner,
+                List.of(),
+                STATUS_PENDING_EXECUTOR,
+                false,
+                List.of(REASON_MANAGED_NOT_EXECUTED),
+                bindingId);
+    }
+
     /** 冻结版本唯一授权的归一化规则；未授权时返回 null（文本与无序分类永不数值化）。 */
     static Map<String, Object> normalizationRule(EvaluatorDefinition definition) {
         if ("boolean".equals(definition.resultType())) {

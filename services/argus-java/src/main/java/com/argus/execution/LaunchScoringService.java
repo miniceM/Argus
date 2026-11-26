@@ -1,6 +1,10 @@
 package com.argus.execution;
 
+import com.argus.bridge.LangfuseBridgeClient;
+import com.argus.bridge.model.ScoreList;
+import com.argus.bridge.model.ScoreRow;
 import com.argus.evaluation.BuiltinExecutors;
+import com.argus.evaluation.EvaluatorBinding;
 import com.argus.evaluation.QualityJudge;
 import com.argus.evaluation.QualityRule;
 import com.argus.evaluation.TypedEvaluationResult;
@@ -10,6 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,6 +41,7 @@ public class LaunchScoringService {
     private final EvaluationRepository results;
     private final LaunchRepository launches;
     private final ExecutionRepository executions;
+    private final LangfuseBridgeClient bridge;
     private final ObjectMapper mapper;
 
     public LaunchScoringService(
@@ -44,12 +50,14 @@ public class LaunchScoringService {
             EvaluationRepository results,
             LaunchRepository launches,
             ExecutionRepository executions,
+            LangfuseBridgeClient bridge,
             ObjectMapper mapper) {
         this.executors = executors;
         this.judge = judge;
         this.results = results;
         this.launches = launches;
         this.executions = executions;
+        this.bridge = bridge;
         this.mapper = mapper;
     }
 
@@ -87,6 +95,10 @@ public class LaunchScoringService {
             if (!"item".equals(String.valueOf(binding.get("scope")))) {
                 continue;
             }
+            // 托管评分不本地执行：它由 Langfuse 的 Rule 产出，收口时从 Score 读回（见 adoptManagedScores）。
+            if (EvaluatorBinding.EXECUTOR_MANAGED.equals(String.valueOf(binding.get("executor_type")))) {
+                continue;
+            }
             String evaluatorId = String.valueOf(binding.get("id"));
             try {
                 TypedEvaluationResult result = executors.execute(evaluatorId, output, expected, null);
@@ -98,8 +110,9 @@ public class LaunchScoringService {
         }
     }
 
-    /** 收口：run 级指标 + 逐条判定 + Launch 结论。 */
+    /** 收口：托管评分采纳 + run 级指标 + 逐条判定 + Launch 结论。 */
     public void finalizeLaunch(String launchId, Map<String, Object> manifest) {
+        adoptManagedScores(launchId, manifest);
         scoreRunScope(launchId, manifest);
 
         List<QualityRule> rules = rules(manifest);
@@ -162,6 +175,93 @@ public class LaunchScoringService {
                 log.warn("run 级指标 {} 在 {} 上执行失败: {}", evaluatorId, launchId, e.getMessage());
             }
         }
+    }
+
+    /**
+     * 采纳 Langfuse 托管评分（EVAL）。
+     *
+     * <p>只读不执行：按条目 `trace_id` 查该 trace 上的 EVAL Score，校验 `rule_id` 后落库。
+     * 找不到 / 校验不过 / 类型不符 → **不写**（判定层按缺证据处理），绝不硬造 0。
+     * Bridge 不可用时只记日志，不影响已完成的执行与内置评分。
+     */
+    private void adoptManagedScores(String launchId, Map<String, Object> manifest) {
+        List<Map<String, Object>> managed = new ArrayList<>();
+        for (Map<String, Object> binding : bindings(manifest)) {
+            if (EvaluatorBinding.EXECUTOR_MANAGED.equals(String.valueOf(binding.get("executor_type")))) {
+                managed.add(binding);
+            }
+        }
+        if (managed.isEmpty()) {
+            return;
+        }
+        for (ExecutionRepository.ItemRow item : executions.itemsOf(launchId)) {
+            if (!"succeeded".equals(item.status()) || item.traceId() == null || item.traceId().isBlank()) {
+                continue;
+            }
+            for (Map<String, Object> binding : managed) {
+                adoptOne(launchId, item, binding);
+            }
+        }
+    }
+
+    private void adoptOne(String launchId, ExecutionRepository.ItemRow item, Map<String, Object> binding) {
+        String evaluatorId = String.valueOf(binding.get("id"));
+        Map<String, Object> params = asMap(binding.get("params"));
+        String scoreName = params.get("score_name") == null
+                ? evaluatorId
+                : String.valueOf(params.get("score_name"));
+        String ruleId = params.get("rule_id") == null ? null : String.valueOf(params.get("rule_id"));
+        try {
+            ScoreList scores = bridge.scores(item.traceId(), null, scoreName, "EVAL", 50);
+            List<ScoreRow> rows = scores == null || scores.scores() == null ? List.of() : scores.scores();
+            ScoreRow match = null;
+            for (ScoreRow row : rows) {
+                // rule_id 是防串依据：同名但来自别的 Rule 的分数不能采纳。
+                if (ruleId == null || ruleId.equals(row.evaluationRuleId())) {
+                    match = row;
+                    break;
+                }
+            }
+            if (match == null) {
+                return;
+            }
+            TypedEvaluationResult result = toTyped(
+                    evaluatorId, stringOf(binding.get("result_type")), match.value(), match.comment());
+            if (result == null) {
+                log.warn(
+                        "托管评分 {} 的类型 {} 与值 {} 不匹配，未采纳",
+                        evaluatorId, binding.get("result_type"), match.value());
+                return;
+            }
+            results.insert(launchId, item.datasetItemId(), evaluatorId, stringOf(binding.get("binding_id")), result);
+        } catch (Exception e) {
+            log.warn("采纳托管评分失败 {}/{}: {}", launchId, evaluatorId, e.getMessage());
+        }
+    }
+
+    /** 类型不符返回 null：宁可缺证据，也不把字符串/异常值硬转成数字。 */
+    private static TypedEvaluationResult toTyped(String id, String resultType, Object value, String comment) {
+        String type = resultType == null ? "" : resultType.toLowerCase(Locale.ROOT);
+        if ("numeric".equals(type) && value instanceof Number number) {
+            return TypedEvaluationResult.numeric(id, number.doubleValue(), comment);
+        }
+        if ("boolean".equals(type)) {
+            if (value instanceof Boolean flag) {
+                return TypedEvaluationResult.bool(id, flag, comment);
+            }
+            if (value instanceof Number number) {
+                return TypedEvaluationResult.bool(id, number.doubleValue() != 0, comment);
+            }
+        }
+        if ("categorical".equals(type) && value != null) {
+            return TypedEvaluationResult.categorical(id, String.valueOf(value), comment);
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
     }
 
     // ---- Manifest 读取 ----

@@ -28,6 +28,7 @@ public class LaunchExecutionService {
     private final ExecutionRepository executions;
     private final EvaluationRepository evaluations;
     private final QualityJudge judge;
+    private final LaunchScoringService scoring;
     private final ObjectMapper mapper;
 
     public LaunchExecutionService(
@@ -35,11 +36,13 @@ public class LaunchExecutionService {
             ExecutionRepository executions,
             EvaluationRepository evaluations,
             QualityJudge judge,
+            LaunchScoringService scoring,
             ObjectMapper mapper) {
         this.launches = launches;
         this.executions = executions;
         this.evaluations = evaluations;
         this.judge = judge;
+        this.scoring = scoring;
         this.mapper = mapper;
     }
 
@@ -117,6 +120,85 @@ public class LaunchExecutionService {
         result.put("status", "QUEUED");
         result.put("items", requeued);
         result.put("cleared_evaluations", cleared);
+        return result;
+    }
+
+    /**
+     * 恢复被取消的一轮：接着跑没跑完的部分，成功条目与评分保留。
+     *
+     * <p>分两种情形，语义不同，不能混用一个入口：
+     * <ul>
+     *   <li>有 cancelled 条目（执行过再取消）→ QUEUED，只把这些条目重置为 pending；</li>
+     *   <li>没有任何条目（冻结后直接取消）→ 回到 FROZEN，让用户重新发起执行，
+     *       而不是凭空入队一个空任务。</li>
+     * </ul>
+     * 与 retry-failed 的区别是起点：那是终态重跑失败项，这是取消后的续跑。
+     */
+    @Transactional
+    public Map<String, Object> resume(String launchId) {
+        launches.findById(launchId).orElseThrow(
+                () -> ApiException.notFound("LAUNCH_NOT_FOUND", "Launch 不存在: " + launchId));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("launch_id", launchId);
+
+        int cancelled = executions.countByStatus(launchId, "cancelled");
+        if (cancelled == 0) {
+            // 没有任何执行条目：恢复到可执行，而不是入队一个取不到条目的空任务。
+            if (executions.restoreToFrozen(launchId) == 0) {
+                throw ApiException.conflict(
+                        "LAUNCH_NOT_RESUMABLE", "只有已取消的 Launch 可以恢复，当前状态已变化，请刷新后重试");
+            }
+            result.put("status", "FROZEN");
+            result.put("items", 0);
+            result.put("cleared_evaluations", 0);
+            return result;
+        }
+
+        if (executions.resumeLaunch(launchId) == 0) {
+            String status = executions.statusOf(launchId).orElse("UNKNOWN");
+            throw ApiException.conflict(
+                    "LAUNCH_NOT_RESUMABLE", "只有已取消的 Launch 可以恢复，当前为 " + status);
+        }
+        int cleared = evaluations.deleteForCancelledItems(launchId);
+        int requeued = executions.requeueCancelledItems(launchId);
+
+        result.put("status", "QUEUED");
+        result.put("items", requeued);
+        result.put("cleared_evaluations", cleared);
+        return result;
+    }
+
+    /**
+     * 只重评不重调：复用已落库的输出重新评分并重算结论，不调用 Agent、不改执行状态。
+     *
+     * <p>典型用途：评测器实现或策略口径修正后，对历史轮次重算证据——
+     * 若此时重调 Agent，得到的就不再是同一次执行的可比结果了。
+     *
+     * <p>整个操作在一个事务里：清旧评分 → 重评 → 重算结论。中途失败整体回滚，旧证据不丢。
+     */
+    @Transactional
+    public Map<String, Object> reevaluate(String launchId) {
+        LaunchRepository.LaunchRow launch = launches.findById(launchId).orElseThrow(
+                () -> ApiException.notFound("LAUNCH_NOT_FOUND", "Launch 不存在: " + launchId));
+        String status = executions.statusOf(launchId).orElse(launch.status());
+        if (!List.of("COMPLETED", "PARTIAL_FAILED").contains(status)) {
+            throw ApiException.conflict(
+                    "LAUNCH_NOT_REEVALUATABLE", "只有已完成/部分失败的 Launch 可以重评，当前为 " + status);
+        }
+        if (executions.countByStatus(launchId, "succeeded") == 0) {
+            throw ApiException.conflict("NO_SUCCEEDED_ITEMS", "该 Launch 没有成功条目可重评");
+        }
+
+        // 先清后插：唯一约束下不能就地覆盖，且避免旧值类型/注释残留。
+        evaluations.deleteByLaunch(launchId);
+        int evaluated = scoring.reevaluate(launchId, readManifest(launch.manifestJson()));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("launch_id", launchId);
+        result.put("status", status);
+        result.put("evaluated_items", evaluated);
+        result.put("evaluations", evaluations.countByLaunch(launchId));
         return result;
     }
 

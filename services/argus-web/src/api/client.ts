@@ -124,6 +124,20 @@ export const api = {
       "POST",
       {},
     ),
+  /** 恢复被取消的一轮：接着跑没跑完的条目，成功条目与评分保留 */
+  resumeLaunch: (id: string) =>
+    json<Record<string, unknown>>(
+      "/api/v1/experiment-launches/" + encode(id) + "/resume",
+      "POST",
+      {},
+    ),
+  /** 只重评不重调：复用已落库输出重跑评分，不调用 Agent */
+  reevaluateLaunch: (id: string) =>
+    json<Record<string, unknown>>(
+      "/api/v1/experiment-launches/" + encode(id) + "/reevaluate",
+      "POST",
+      {},
+    ),
   execution: (id: string) =>
     request<ExecutionStatus>("/api/v1/experiment-launches/" + encode(id) + "/execution"),
   /** 同 Agent 多轮横评；后端会先校验可比性（数据集快照/环境/指标集合） */

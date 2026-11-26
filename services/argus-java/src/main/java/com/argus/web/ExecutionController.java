@@ -65,6 +65,29 @@ public class ExecutionController {
     }
 
     /**
+     * 恢复被取消的一轮：接着跑没跑完的条目，成功条目与评分保留。
+     *
+     * <p>与 `/retry-failed` 分开：起点是 CANCELLED（主动终止后继续），不是终态重跑失败项。
+     * 冻结后直接取消（没有条目）会回到 FROZEN，让用户重新发起执行。
+     */
+    @PostMapping("/resume")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public Map<String, Object> resume(@PathVariable String launchId) {
+        return execution.resume(launchId);
+    }
+
+    /**
+     * 只重评不重调：用已落库的输出重跑评分并重算结论，不调用 Agent、不改执行状态。
+     *
+     * <p>评测器或策略口径修正后用它重算历史证据；重调 Agent 会破坏"同一次执行"的可比性。
+     */
+    @PostMapping("/reevaluate")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public Map<String, Object> reevaluate(@PathVariable String launchId) {
+        return execution.reevaluate(launchId);
+    }
+
+    /**
      * 手动触发 Langfuse 同步（自动同步失败后重试用）。
      *
      * <p>`force=true` 会重新提交条目；v3 下重复条目由 Bridge 记为 skipped，

@@ -118,6 +118,30 @@ public class EvaluationRepository {
                 launchId);
     }
 
+    /** 清理被取消条目的旧评分：恢复后这些条目会重新执行，旧评分不能留着冒充新证据。 */
+    public int deleteForCancelledItems(String launchId) {
+        return jdbc.update(
+                """
+                DELETE FROM evaluation_results
+                 WHERE launch_id = ?
+                   AND dataset_item_id IN (SELECT dataset_item_id FROM execution_items
+                                            WHERE launch_id = ? AND status = 'cancelled')
+                """,
+                launchId,
+                launchId);
+    }
+
+    /**
+     * 清空整轮评分：重评（不重调）前必须调用。
+     *
+     * <p>`evaluation_results` 上有 `(launch_id, dataset_item_id, evaluator_id)` 唯一约束，
+     * 不删旧行直接重评会撞约束；而"覆盖"又会让值类型/注释残留旧值。先删后插最干净，
+     * 且与调用方处于同一事务，失败会整体回滚、旧证据不丢。
+     */
+    public int deleteByLaunch(String launchId) {
+        return jdbc.update("DELETE FROM evaluation_results WHERE launch_id = ?", launchId);
+    }
+
     private ResultRow map(ResultSet rs, int rowNum) throws SQLException {
         return new ResultRow(
                 rs.getString("id"),

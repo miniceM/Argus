@@ -35,6 +35,7 @@ public class LaunchScoringService {
     private final QualityJudge judge;
     private final EvaluationRepository results;
     private final LaunchRepository launches;
+    private final ExecutionRepository executions;
     private final ObjectMapper mapper;
 
     public LaunchScoringService(
@@ -42,12 +43,41 @@ public class LaunchScoringService {
             QualityJudge judge,
             EvaluationRepository results,
             LaunchRepository launches,
+            ExecutionRepository executions,
             ObjectMapper mapper) {
         this.executors = executors;
         this.judge = judge;
         this.results = results;
         this.launches = launches;
+        this.executions = executions;
         this.mapper = mapper;
+    }
+
+    /**
+     * 只重评不重调：用已落库的 `output_json` 重跑指标，**绝不调用 Agent**。
+     *
+     * <p>调用方必须先清空旧评分（`evaluation_results` 有唯一约束）。这里只处理
+     * succeeded 且有输出的条目——失败/取消条目没有输出，重评它们等于编造证据。
+     * 重评完仍然走 {@link #finalizeLaunch}，保证 run 级指标与结论跟条目级同源。
+     *
+     * @return 实际重评的条目数
+     */
+    public int reevaluate(String launchId, Map<String, Object> manifest) {
+        int evaluated = 0;
+        for (ExecutionRepository.ItemRow item : executions.itemsOf(launchId)) {
+            if (!"succeeded".equals(item.status()) || item.outputJson() == null) {
+                continue;
+            }
+            try {
+                scoreItem(launchId, item.datasetItemId(), mapper.readTree(item.outputJson()), manifest);
+                evaluated++;
+            } catch (Exception e) {
+                // 单条输出不可解析不能拖垮整轮重评：其余条目照常评，缺证据由判定层处理。
+                log.warn("重评条目 {}/{} 失败: {}", launchId, item.datasetItemId(), e.getMessage());
+            }
+        }
+        finalizeLaunch(launchId, manifest);
+        return evaluated;
     }
 
     /** 条目成功后的 item 级评分。 */

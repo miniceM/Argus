@@ -224,6 +224,51 @@ async function retryFailed() {
 }
 
 /**
+ * 恢复被取消的一轮：只补跑没跑完的条目，成功条目与评分保留。
+ * 冻结后直接取消（没有任何条目）时后端会回到 FROZEN，提示重新执行。
+ */
+async function resumeLaunch() {
+  if (!detail.value) return;
+  error.value = null;
+  notice.value = null;
+  saving.value = true;
+  try {
+    const result = await api.resumeLaunch(detail.value.id);
+    notice.value =
+      result.status === "FROZEN"
+        ? "该轮没有执行条目，已恢复到可执行状态，请重新点「执行」"
+        : "已重新入队被取消的条目，正在轮询状态…";
+    await refreshExecution(detail.value.id);
+    launches.value = (await api.launches()).launches;
+  } catch (cause) {
+    error.value = describeError(cause);
+  } finally {
+    saving.value = false;
+  }
+}
+
+/**
+ * 只重评不重调：复用已落库的输出重算评分与结论，不调用 Agent。
+ * 评测器/策略口径修正后用，避免重调导致"不再是同一次执行"。
+ */
+async function reevaluate() {
+  if (!detail.value) return;
+  error.value = null;
+  notice.value = null;
+  saving.value = true;
+  try {
+    const result = await api.reevaluateLaunch(detail.value.id);
+    notice.value =
+      `已重评 ${String(result.evaluated_items ?? 0)} 条（共 ${String(result.evaluations ?? 0)} 个评分），未调用 Agent`;
+    await refreshExecution(detail.value.id);
+  } catch (cause) {
+    error.value = describeError(cause);
+  } finally {
+    saving.value = false;
+  }
+}
+
+/**
  * 手动同步到 Langfuse：自动同步失败（Bridge 不可用、凭据临时失效）后的补救入口。
  * 同一轮重复同步是覆盖而不是新增，所以可以放心重试。
  */
@@ -516,11 +561,27 @@ onMounted(bootstrap);
           取消
         </button>
         <button
+          v-if="execution && execution.status === 'CANCELLED'"
+          :disabled="saving"
+          @click="resumeLaunch"
+        >
+          继续执行
+        </button>
+        <button
           v-if="execution && execution.failed > 0 && ['COMPLETED', 'FAILED', 'PARTIAL_FAILED'].includes(execution.status)"
           :disabled="saving"
           @click="retryFailed"
         >
           重跑失败项（{{ execution.failed }}）
+        </button>
+        <button
+          v-if="execution && execution.succeeded > 0
+            && ['COMPLETED', 'PARTIAL_FAILED'].includes(execution.status)"
+          class="ghost"
+          :disabled="saving"
+          @click="reevaluate"
+        >
+          重评（不重调）
         </button>
         <button
           v-if="execution && ['COMPLETED', 'FAILED', 'PARTIAL_FAILED'].includes(execution.status)

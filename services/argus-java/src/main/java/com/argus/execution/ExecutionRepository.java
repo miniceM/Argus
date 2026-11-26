@@ -170,6 +170,56 @@ public class ExecutionRepository {
                 launchId);
     }
 
+    /**
+     * CANCELLED → QUEUED：用户要"接着跑"被取消的那一轮。
+     *
+     * <p>与 {@link #requeueLaunch(String)} 的区别只在起点：这里是取消后的恢复，不是终态重跑。
+     * 同样递增代际——取消时那一代在飞的请求不能把结果写进这一轮。
+     */
+    public int resumeLaunch(String launchId) {
+        return jdbc.update(
+                """
+                UPDATE experiment_launches
+                   SET status = 'QUEUED', generation = generation + 1,
+                       quality_conclusion = 'unknown', quality_decision_json = NULL
+                 WHERE id = ? AND status = 'CANCELLED'
+                """,
+                launchId);
+    }
+
+    /** CANCELLED → FROZEN：还没有任何执行条目（冻结后直接取消），恢复到"可执行"而不是"排队"。 */
+    public int restoreToFrozen(String launchId) {
+        return jdbc.update(
+                """
+                UPDATE experiment_launches
+                   SET status = 'FROZEN', generation = generation + 1,
+                       quality_conclusion = 'unknown', quality_decision_json = NULL
+                 WHERE id = ? AND status = 'CANCELLED'
+                """,
+                launchId);
+    }
+
+    /** 把取消的条目重置为 pending：成功条目与它们的评分保留，只补跑没跑完的部分。 */
+    public int requeueCancelledItems(String launchId) {
+        jdbc.update(
+                """
+                DELETE FROM execution_attempts
+                 WHERE item_id IN (SELECT id FROM execution_items
+                                    WHERE launch_id = ? AND status = 'cancelled')
+                """,
+                launchId);
+        return jdbc.update(
+                """
+                UPDATE execution_items
+                   SET status = 'pending', attempt_count = 0, error_code = NULL, error_message = NULL,
+                       output_json = NULL, trace_id = NULL, duration_ms = NULL,
+                       worker_id = NULL, lease_token = NULL, lease_expires_at = NULL,
+                       started_at = NULL, finished_at = NULL
+                 WHERE launch_id = ? AND status = 'cancelled'
+                """,
+                launchId);
+    }
+
     public void insertItem(ItemRow row) {
         jdbc.update(
                 """

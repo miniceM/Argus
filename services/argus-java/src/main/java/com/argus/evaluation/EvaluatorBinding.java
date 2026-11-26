@@ -8,14 +8,15 @@ import java.util.Map;
 /**
  * 一个已冻结的评测指标执行身份（Manifest 中 `evaluators[]` 的元素）。
  *
- * <p>与 Python 的结构逐键对齐，但有两处**刻意的诚实标注**：
+ * <p>与 Python 的结构逐键对齐，状态按**执行器是否真的存在**如实标注：
  * <ul>
- *   <li>`contract_status = FROZEN_SEMANTICS_PENDING_EXECUTOR`：测量语义已冻结，
- *       但 Java 执行器尚未实现，不能宣称 `FROZEN_VERIFIED`；</li>
- *   <li>`release_eligible = false`，原因 `EXECUTOR_NOT_IMPLEMENTED`：
- *       没有执行器的指标不能作为发布证据。</li>
+ *   <li>内置指标（`executor_type = builtin_python`）：`BuiltinExecutors` 已逐条移植并经向量对拍，
+ *       标 `FROZEN_VERIFIED` + `release_eligible = true`——与 Python 侧一致；</li>
+ *   <li>其它执行器（如将来的托管评分）：标 `FROZEN_SEMANTICS_PENDING_EXECUTOR` +
+ *       `release_eligible = false`、原因 `EXECUTOR_NOT_IMPLEMENTED`。</li>
  * </ul>
- * 这两个标记让"结构已就绪"与"能力已交付"在数据上可区分。
+ * 这两个标记让"结构已就绪"与"能力已交付"在数据上可区分，而不是一刀切地乐观或保守。
+ * 目录里声明 `builtin_python` 却没有实现时，`EvaluatorCatalog` 会在启动时直接失败。
  */
 public record EvaluatorBinding(
         String evaluatorId,
@@ -41,8 +42,12 @@ public record EvaluatorBinding(
         List<String> eligibilityReasons,
         String bindingId) {
 
-    public static final String STATUS_SEMANTICS_FROZEN = "FROZEN_SEMANTICS_PENDING_EXECUTOR";
+    /** 执行器已实现并经对拍：可作为发布证据。 */
+    public static final String STATUS_VERIFIED = "FROZEN_VERIFIED";
+    /** 语义已冻结、但 Java 没有执行器：不能宣称已验证。 */
+    public static final String STATUS_PENDING_EXECUTOR = "FROZEN_SEMANTICS_PENDING_EXECUTOR";
     public static final String REASON_EXECUTOR_MISSING = "EXECUTOR_NOT_IMPLEMENTED";
+    private static final String EXECUTOR_BUILTIN = "builtin_python";
 
     public static EvaluatorBinding freeze(EvaluatorDefinition definition, Map<String, Object> runner) {
         String definitionDigest = definition.definitionDigest();
@@ -53,7 +58,12 @@ public record EvaluatorBinding(
         artifact.put("runtime", "java");
         artifact.put("dependencies", List.of());
 
-        List<String> reasons = List.of(REASON_EXECUTOR_MISSING);
+        // 内置指标的执行器已经实现（BuiltinExecutors 覆盖全部 9 个，目录加载时校验过），
+        // 如实标"已验证 + 可作发布证据"；非内置执行器（将来的托管评分）仍保守标注。
+        boolean executable = EXECUTOR_BUILTIN.equals(definition.executorType());
+        String contractStatus = executable ? STATUS_VERIFIED : STATUS_PENDING_EXECUTOR;
+        boolean releaseEligible = executable;
+        List<String> reasons = executable ? List.of() : List.of(REASON_EXECUTOR_MISSING);
 
         Map<String, Object> seed = new LinkedHashMap<>();
         seed.put("evaluator_id", definition.id());
@@ -82,8 +92,8 @@ public record EvaluatorBinding(
                 normalizationRule(definition),
                 runner,
                 List.of(),
-                STATUS_SEMANTICS_FROZEN,
-                false,
+                contractStatus,
+                releaseEligible,
                 reasons,
                 bindingId);
     }

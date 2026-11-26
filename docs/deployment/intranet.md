@@ -398,5 +398,8 @@ sudo tail -f /var/log/nginx/error.log
 **能力边界**
 
 - 内置评测指标 9 个；Java 侧暂未采纳 Langfuse 托管评分（EVAL），只做 builtin 评分。
-- `contract_status` 仍为 `FROZEN_SEMANTICS_PENDING_EXECUTOR`：唯一实质差异是上面的限流粒度。
-- 快照修订、Baseline、Comparison、ReleaseGate 属下一阶段（P4-b-2），当前版本不提供。
+- 内置指标的 `contract_status = FROZEN_VERIFIED`、`release_eligible = true`（执行器已实现并经
+  向量对拍）；目录若声明 `builtin_python` 却无实现，进程会直接启动失败。
+  与 Python 侧剩下的实质差异只有限流粒度（单 JVM 滑窗 vs 跨进程 DB permit）。
+- 证据链已提供：不可变快照修订（`/api/v1/dataset-snapshots/{digest}`）、
+  持久化基线、同 Agent 横评、fail-closed 发布门禁（`/api/v1/release-gates`）。

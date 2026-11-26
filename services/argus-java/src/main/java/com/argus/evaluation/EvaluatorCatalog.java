@@ -52,6 +52,14 @@ public class EvaluatorCatalog {
                                         definition.contentDigest(),
                                         computed));
             }
+            // 目录声明"内置可执行"，Java 就必须真有实现：否则冻结进 Manifest 的
+            // contract_status / release_eligible 会变成一句谎话。
+            if ("builtin_python".equals(definition.executorType())
+                    && !BuiltinExecutors.supports(definition.id())) {
+                throw new IllegalStateException(
+                        "Evaluator '%s@%s' 声明 executor_type=builtin_python，但 Java 执行器未实现"
+                                .formatted(definition.id(), definition.version()));
+            }
             byIdAndVersion
                     .computeIfAbsent(definition.id(), key -> new LinkedHashMap<>())
                     .put(definition.version(), definition);

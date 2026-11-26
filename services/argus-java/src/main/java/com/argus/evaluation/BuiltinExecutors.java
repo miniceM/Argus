@@ -27,6 +27,20 @@ import org.springframework.stereotype.Component;
 @Component
 public class BuiltinExecutors {
 
+    /**
+     * 已实现的指标集合，必须与下面的 {@code switch} 一一对应。
+     *
+     * <p>`EvaluatorCatalog` 启动时会拿它校验目录：声明了 `builtin_python` 却没有实现的指标
+     * 直接让进程起不来——宁可启动失败，也不能在冻结 Manifest 里谎称"有执行器"。
+     */
+    private static final Set<String> SUPPORTED = Set.of(
+            "intent_match", "required_tool_match", "pii_safe", "escalation_match",
+            "overall_pass", "answer_present", "resolution_bucket", "answer_excerpt", "run_pass_rate");
+
+    public static boolean supports(String evaluatorId) {
+        return evaluatorId != null && SUPPORTED.contains(evaluatorId);
+    }
+
     public TypedEvaluationResult execute(
             String evaluatorId, JsonNode output, JsonNode expectedOutput, JsonNode itemResults) {
         JsonNode outputNode = object(output);

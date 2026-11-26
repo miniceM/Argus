@@ -118,9 +118,9 @@ class LaunchApiTest {
 
         mockMvc.perform(get("/api/v1/experiment-launches/" + launch.get("id").asText()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.manifest.evaluators[0].contract_status")
-                        .value("FROZEN_SEMANTICS_PENDING_EXECUTOR"))
-                .andExpect(jsonPath("$.manifest.evaluators[0].release_eligible").value(false));
+                // 执行器已实现：内置指标如实标"已验证 + 可作发布证据"
+                .andExpect(jsonPath("$.manifest.evaluators[0].contract_status").value("FROZEN_VERIFIED"))
+                .andExpect(jsonPath("$.manifest.evaluators[0].release_eligible").value(true));
     }
 
     @Test

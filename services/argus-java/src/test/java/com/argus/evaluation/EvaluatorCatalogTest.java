@@ -40,4 +40,15 @@ class EvaluatorCatalogTest {
         assertThat(catalog.defaultSelected().stream().map(EvaluatorDefinition::id).toList())
                 .containsExactlyInAnyOrder("intent_match", "required_tool_match", "escalation_match", "pii_safe");
     }
+
+    @Test
+    @DisplayName("内置指标的执行器已实现：标 FROZEN_VERIFIED 且可作为发布证据")
+    void builtinBindingsAreVerifiedAndReleaseEligible() {
+        assertThat(catalog.all()).allSatisfy(definition -> {
+            EvaluatorBinding binding = EvaluatorBinding.freeze(definition, java.util.Map.of());
+            assertThat(binding.contractStatus()).isEqualTo(EvaluatorBinding.STATUS_VERIFIED);
+            assertThat(binding.releaseEligible()).isTrue();
+            assertThat(binding.eligibilityReasons()).isEmpty();
+        });
+    }
 }

@@ -14,6 +14,8 @@ public record DatasetRunSync(
         @JsonProperty("dataset_id") String datasetId,
         @JsonProperty("run_url_path") String runUrlPath,
         @JsonProperty("traces") int traces,
+        @JsonProperty("scores_written") int scoresWritten,
+        @JsonProperty("scores_skipped") int scoresSkipped,
         @JsonProperty("items_linked") int itemsLinked,
         @JsonProperty("items_skipped") int itemsSkipped,
         @JsonProperty("items_failed") int itemsFailed) {

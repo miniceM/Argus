@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import dataset_runs  # noqa: E402
 from app.config import Settings  # noqa: E402
 from app.gateway import BridgeError  # noqa: E402
-from app.models import DatasetRunItemInput, DatasetRunRequest  # noqa: E402
+from app.models import DatasetRunItemInput, DatasetRunRequest, ItemScoreInput  # noqa: E402
+from app.run_traces import Emitted  # noqa: E402
 
 
 class _Duplicate(Exception):
@@ -45,6 +46,7 @@ def _request(items: list[DatasetRunItemInput] | None = None, run_name: str = "ar
                 name="i-1",
                 output={"ok": True},
                 expected_output={"ok": True},
+                scores=[ItemScoreInput(name="intent_match", value=1.0)],
             ),
         ],
     )
@@ -64,6 +66,7 @@ class _FakeClient:
         experiment_visible: bool = True,
     ):
         self.created: list[dict] = []
+        self.scores_created: list[dict] = []
         self.duplicate = duplicate
         self.run_exists = run_exists
         self.dataset_exists = dataset_exists
@@ -76,6 +79,7 @@ class _FakeClient:
             projects=SimpleNamespace(get=lambda **_: SimpleNamespace(data=[SimpleNamespace(id="proj-1")])),
             health=SimpleNamespace(health=self._health),
             experiments=SimpleNamespace(list=self._experiments),
+            scores=SimpleNamespace(create=self._score),
         )
 
     def _health(self, request_options=None):  # noqa: ARG002
@@ -88,6 +92,13 @@ class _FakeClient:
             raise _Duplicate()
         self.created.append({"run_name": kwargs.get("run_name"), "trace_id": kwargs.get("trace_id")})
         return SimpleNamespace(id="run-item-1", dataset_run_id="85590fca-1301-489b-b486-f3fe504de2dd")
+
+    def _score(self, **kwargs):
+        self.scores_created.append(
+            {"id": kwargs.get("id"), "name": kwargs.get("name"), "value": kwargs.get("value"),
+             "trace_id": kwargs.get("trace_id"), "observation_id": kwargs.get("observation_id")}
+        )
+        return SimpleNamespace(id=kwargs.get("id"))
 
     def _experiments(self, **kwargs):  # noqa: ARG002
         data = [SimpleNamespace(id="7233493ad30a9243")] if self.experiment_visible else []
@@ -106,7 +117,14 @@ class _FakeClient:
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
     """不打网络，且每个用例都清掉版本缓存（否则上一个用例的 3.x 会污染下一个）。"""
-    monkeypatch.setattr(dataset_runs, "emit_run_traces", lambda *args, **kwargs: len(kwargs["items"]))
+    monkeypatch.setattr(
+        dataset_runs,
+        "emit_run_traces",
+        lambda *args, **kwargs: Emitted(
+            written=len(kwargs["items"]),
+            span_ids={item.dataset_item_id: "0" * 15 + "1" for item in kwargs["items"]},
+        ),
+    )
     monkeypatch.setattr(dataset_runs, "_VERSION_CACHE", {})
 
 
@@ -210,3 +228,39 @@ def test_empty_items_rejected_by_schema():
 
     with pytest.raises(ValidationError):
         DatasetRunRequest(dataset_name="ds", run_name="r", items=[])
+
+
+def test_v4_writes_item_scores_onto_root_observation():
+    """没有分数，Langfuse 实验对比页只会显示 No scores selected —— 必须挂到条目根 observation 上。"""
+    client = _FakeClient(version="4.68.0")
+    result = dataset_runs.write_dataset_run(_settings(), client, _request())
+
+    assert result.scores_written == 1
+    score = client.scores_created[0]
+    assert score["name"] == "intent_match"
+    assert score["value"] == 1.0
+    assert score["trace_id"] == "a" * 32
+    assert score["observation_id"] == "0" * 15 + "1"
+    assert score["id"].startswith("score:argus-abc123456789:i-1:")
+
+
+def test_v4_score_id_is_stable_across_resync():
+    """同一条分数重复同步必须落到同一个 id（upsert），否则对比页会出现重复列。"""
+    first = _FakeClient(version="4.68.0")
+    second = _FakeClient(version="4.68.0")
+    dataset_runs.write_dataset_run(_settings(), first, _request())
+    dataset_runs.write_dataset_run(_settings(), second, _request())
+
+    assert first.scores_created[0]["id"] == second.scores_created[0]["id"]
+
+
+def test_v4_item_without_scores_writes_nothing():
+    """没分数的条目就写 0 条：不为了"看起来有数据"造一个假分数。"""
+    items = [
+        DatasetRunItemInput(dataset_item_id="i-1", trace_id="a" * 32, name="i-1", output={"ok": True})
+    ]
+    client = _FakeClient(version="4.68.0")
+    result = dataset_runs.write_dataset_run(_settings(), client, _request(items=items))
+
+    assert result.scores_written == 0
+    assert client.scores_created == []

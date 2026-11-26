@@ -242,7 +242,10 @@ snapshot_digest = hex(sha256(canonical.encode("utf-8")))
   "metadata": {"launch_id": "..."},
   "items": [
     {"dataset_item_id": "item-1", "trace_id": "<32 hex>", "name": "item-1",
-     "input": {}, "output": {}, "expected_output": {}, "metadata": {"conclusion": "pass"}}
+     "input": {}, "output": {}, "expected_output": {},
+     "scores": [{"name": "intent_match", "value": 1.0},
+                {"name": "escalation_match", "value": 0.0, "data_type": "BOOLEAN"}],
+     "metadata": {"conclusion": "pass"}}
   ]
 }
 ```
@@ -253,7 +256,8 @@ v4 响应：
 {"accepted": true, "sync_mode": "EXPERIMENT", "run_name": "...", "run_id": "",
  "experiment_id": "7233493ad30a9243", "experiment_visible": true,
  "dataset_id": "ds-id", "run_url_path": "/project/<pid>/experiments/results?c=7233493ad30a9243",
- "traces": 4, "items_linked": 4, "items_skipped": 0, "items_failed": 0}
+ "traces": 4, "scores_written": 16, "scores_skipped": 0,
+ "items_linked": 4, "items_skipped": 0, "items_failed": 0}
 ```
 
 - **`experiment_id` 由 run_name 的 sha256 前 16 位导出**（确定性）。同一次 Launch 重复同步落回同一个实验，
@@ -265,6 +269,12 @@ v4 响应：
   `experiment.item.id` / `experiment.item.expected_output` / `experiment.item.root_observation_id`
   （后者必须等于根 span 自己的 spanId）。属性缺一项，结果页就会缺列或找不到条目根。
 - 数据集在 Langfuse 不存在时不阻断同步，`dataset_id` 返回空串（实验仍按 id 归组）。
+- **`scores` 决定对比页有没有指标列**：不写分数时 Langfuse 只显示 `No scores selected`，
+  两轮实验并排也是空的。只接受数值（布尔用 1/0，`data_type=BOOLEAN`）；
+  文本/分类**不写**，宁可缺列也不凭空造 0。
+- 分数 id = `score:<run_name>:<dataset_item_id>:<指标名>`，重复同步是 upsert，不会堆重复分数。
+- 坑：SDK 会把显式传入的 `None` 原样发出去，`data_type: null` 会被 Langfuse 判 400。
+  Bridge 只在有值时才带可选参数。
 
 v3 响应（兼容旧版）：
 

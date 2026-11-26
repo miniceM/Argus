@@ -138,6 +138,8 @@ public class LangfuseSyncService {
         body.put("items_skipped", result.itemsSkipped());
         body.put("items_failed", result.itemsFailed());
         body.put("traces", result.traces());
+        body.put("scores_written", result.scoresWritten());
+        body.put("scores_skipped", result.scoresSkipped());
         // OTLP 摄入是异步的：false 表示"链接有效但 Langfuse 还在处理"，不是失败
         body.put("experiment_visible", result.experimentVisible());
         return body;
@@ -159,6 +161,7 @@ public class LangfuseSyncService {
             }
             String datasetItemId = asString(item.get("dataset_item_id"));
             Map<String, Object> sample = samples.getOrDefault(datasetItemId, Map.of());
+            List<Map<String, Object>> scores = scoreInputs(item);
             Map<String, Object> metadata = new LinkedHashMap<>();
             metadata.put("conclusion", item.get("quality_conclusion"));
             metadata.put("execution_status", item.get("status"));
@@ -174,10 +177,45 @@ public class LangfuseSyncService {
             body.put("output", item.get("output"));
             // 期望输出：Langfuse 结果页可直接把"应得答案"和"实际输出"并排看
             body.put("expected_output", sample.get("expected_output"));
+            // 不传分数，Langfuse 实验对比页就是空的（No scores selected）
+            body.put("scores", scores);
             body.put("metadata", metadata);
             items.add(body);
         }
         return items;
+    }
+
+    /**
+     * 把条目评分转成 Langfuse 能接受的形式：只有数值/布尔，文本类不写。
+     *
+     * <p>为什么只写数值：Langfuse 的实验对比页按分数名成列、按数值比大小；
+     * 把分类硬转成 0/1 会凭空造出"退步"，比不写更糟。
+     */
+    private List<Map<String, Object>> scoreInputs(Map<String, Object> item) {
+        List<Map<String, Object>> scores = new ArrayList<>();
+        for (Object raw : asListOfMaps(item.get("evaluations"))) {
+            Map<String, Object> evaluation = asMap(raw);
+            String name = asString(evaluation.get("evaluator_id"));
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            Object value = evaluation.get("value");
+            Map<String, Object> score = new LinkedHashMap<>();
+            score.put("name", name);
+            if (value instanceof Number number) {
+                score.put("value", number.doubleValue());
+            } else if (value instanceof Boolean flag) {
+                score.put("value", flag ? 1.0 : 0.0);
+                score.put("data_type", "BOOLEAN");
+            } else {
+                continue;
+            }
+            if (evaluation.get("comment") != null) {
+                score.put("comment", String.valueOf(evaluation.get("comment")));
+            }
+            scores.add(score);
+        }
+        return scores;
     }
 
     private Map<String, Object> scores(Map<String, Object> item) {

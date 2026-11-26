@@ -207,6 +207,8 @@ export interface ExecutionStatus {
     experiment_id?: string | null;
     /** 已拼进链接的基线实验 id；没有基线/基线未同步时为 null */
     baseline_experiment_id?: string | null;
+    /** 本轮自己就是固化基线（此时不该提示"未设置基线"） */
+    is_baseline?: boolean;
     /** SYNCED / TRACES_ONLY / NOT_SYNCED */
     experiment_sync: string;
     experiment_note?: string | null;
@@ -260,6 +262,8 @@ export interface ComparisonResult {
   baseline_launch_id: string;
   /** explicit（请求指定）/ stored（固化基线）/ selection（首个选中） */
   baseline_source: "explicit" | "stored" | "selection";
+  /** Langfuse 项目首页：三方以上对比要在那边手动多选 */
+  langfuse_project_url?: string | null;
   stored_baseline_launch_id: string | null;
   baseline_note?: string;
   launches: ComparisonLaunch[];

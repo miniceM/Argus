@@ -340,6 +340,10 @@ public class LaunchComparisonService {
         if (note != null) {
             result.put("baseline_note", note);
         }
+        // 去 Langfuse 多选对比的入口：深链只能带一对（baseline + candidate），
+        // 三方以上要在那边的实验列表里勾选，给它一个直达链接省一次找路。
+        LangfuseLinkService.Links resolved = links.links();
+        result.put("langfuse_project_url", resolved == null ? null : resolved.projectUrl());
         result.put("launches", launchBlocks);
         result.put("items", itemRows);
         result.put("summary", summary);

@@ -109,6 +109,16 @@ class ObservationList(BaseModel):
     observations: list[ObservationRow] = Field(default_factory=list)
 
 
+class ItemScoreInput(BaseModel):
+    """条目级分数。Langfuse 只能存数值/布尔/文本三类，数值才进入实验结果表的指标列。"""
+
+    name: str = Field(min_length=1, max_length=200)
+    value: float
+    data_type: str | None = Field(default=None, pattern=r"^(NUMERIC|BOOLEAN)$")
+    comment: str | None = Field(default=None, max_length=1000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class DatasetRunItemInput(BaseModel):
     """一个待写入 Langfuse 的运行条目。trace_id 必须沿用执行时的那一个。"""
 
@@ -119,6 +129,8 @@ class DatasetRunItemInput(BaseModel):
     output: Any | None = None
     # 期望输出：写到 `langfuse.experiment.item.expected_output`，实验结果页可直接对照
     expected_output: Any | None = None
+    # 条目级评分：不写这些，Langfuse 的实验对比页只会显示 "No scores selected"
+    scores: list[ItemScoreInput] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -150,6 +162,9 @@ class DatasetRunResponse(BaseModel):
     dataset_id: str
     run_url_path: str
     traces: int
+    # 条目级分数写入结果（数值/布尔才能写；文本类跳过并在 skipped 里计数）
+    scores_written: int = 0
+    scores_skipped: int = 0
     items_linked: int
     items_skipped: int
     items_failed: int

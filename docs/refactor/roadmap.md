@@ -475,7 +475,11 @@ Python 版的"同一 Agent 多次评测横评 + 跳 Langfuse 看详情"，在 Ja
   实验 id 由 run_name 的 sha256 前 16 位导出（确定性），重复同步落回同一实验。
 - **已验证**：Cloud 4.86 上两轮实验各 4 条存在于 `GET /api/public/experiments`，
   条目带 input/output/expectedOutput，`experimentItemId` 与本地 dataset item 一致。
+- **分数投影（2026-11-26 已补）**：条目级数值评分写成本轮 trace 上的 Langfuse Score，
+  名称即评测器 id；文本/分类不写（不造 0）。实测两轮各 16 条，`experiment-items` 直接返回
+  各条目分数——这是对比页有指标列的前提（否则只显示 `No scores selected`）。
 - **仍缺**：Agent 级多项目绑定（Python 的 `langfuse_connection`）；单项目口径不变。
+  Langfuse 侧三方以上并排需手动多选（深链只承载 baseline + candidate）。
 
 ### P5 · 收口
 

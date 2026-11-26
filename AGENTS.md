@@ -248,7 +248,9 @@ Vite 用 `--strictPort` 防止端口漂移导致验收连错实例。
   v3 走 dataset run）。**禁止**在 v4 上调用已废弃的 `dataset_run_items`/`datasets/{name}/runs`，
   也禁止把 v3 的 run 路径当成 v4 实验链接返回——那会给出一个点开是空白的地址。
 - 实验 id MUST 确定性派生（run_name 的 sha256 前 16 位）：随机 id 会让每次重试在 Langfuse
-  里堆出一个新实验，基线对比就失去意义。
+  里堆出一个新实验，基线对比就失去意义。score id 同理（`score:<run>:<item>:<指标>`）。
+- 分数 MUST 只写数值（布尔按 1/0）：文本/分类不得凑成 0，否则对比页会凭空出现"退步"。
+  改动分数投影 MUST 同步 `docs/langfuse-bridge-api.md` 与 bridge 单测。
 - 横评的可比性规则（同 Agent / 同数据集快照 / 同环境 / 同指标集合）与 `delta` 语义
   MUST 与 `LaunchComparisonServiceTest` 同步；不可比时必须拒绝，禁止把不同快照或不同指标集合
   的数字并排展示。`unknown` 不得被标记为 improved/regressed。

@@ -22,6 +22,7 @@ from typing import Any
 
 from .config import Settings
 from .gateway import BridgeError
+from .item_scores import write_item_scores
 from .models import DatasetRunRequest, DatasetRunResponse
 from .run_traces import emit_run_traces
 
@@ -95,7 +96,7 @@ def _write_experiment(
     dataset_id = _dataset_id(client, request.dataset_name)
     experiment_id = _experiment_id(request.run_name)
 
-    traces = emit_run_traces(
+    emitted = emit_run_traces(
         settings,
         run_name=request.run_name,
         environment=request.environment,
@@ -103,6 +104,15 @@ def _write_experiment(
         experiment_id=experiment_id,
         dataset_id=dataset_id,
         description=request.description,
+    )
+    traces = emitted.written
+    # 分数决定对比页有没有指标列：不写就会出现 "No scores selected"
+    scores_written, scores_skipped = write_item_scores(
+        client,
+        run_name=request.run_name,
+        environment=request.environment,
+        items=request.items,
+        span_ids=emitted.span_ids,
     )
 
     project_id = _project_id(client, settings)
@@ -124,6 +134,8 @@ def _write_experiment(
         dataset_id=dataset_id or "",
         run_url_path=f"/project/{project_id}/experiments/results?c={experiment_id}",
         traces=traces,
+        scores_written=scores_written,
+        scores_skipped=scores_skipped,
         items_linked=len(request.items),
         items_skipped=0,
         items_failed=0,
@@ -170,7 +182,7 @@ def _write_legacy_run(
     if not dataset_id:
         raise BridgeError("DATASET_NOT_FOUND", "Langfuse 中找不到该数据集", 404)
 
-    traces = emit_run_traces(
+    emitted = emit_run_traces(
         settings,
         run_name=request.run_name,
         environment=request.environment,
@@ -178,6 +190,14 @@ def _write_legacy_run(
         experiment_id=_experiment_id(request.run_name),
         dataset_id=dataset_id,
         description=request.description,
+    )
+    traces = emitted.written
+    scores_written, scores_skipped = write_item_scores(
+        client,
+        run_name=request.run_name,
+        environment=request.environment,
+        items=request.items,
+        span_ids=emitted.span_ids,
     )
 
     linked = 0

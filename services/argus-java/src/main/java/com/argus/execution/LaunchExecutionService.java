@@ -147,6 +147,8 @@ public class LaunchExecutionService {
         List<Map<String, Object>> items = new ArrayList<>();
         for (ExecutionRepository.ItemRow row : executions.itemsOf(launchId)) {
             Map<String, Object> item = new LinkedHashMap<>();
+            // 执行项 id：Langfuse 的分数 id 要按它派生，保证重试同步落回同一条分数
+            item.put("item_id", row.id());
             item.put("dataset_item_id", row.datasetItemId());
             item.put("status", row.status());
             item.put("attempts", row.attemptCount());

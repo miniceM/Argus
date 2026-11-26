@@ -235,9 +235,10 @@ async function syncLangfuse() {
   try {
     const result = await api.syncLaunchToLangfuse(detail.value.id, true);
     const mode = String(result.experiment_sync ?? result.sync_mode ?? "SYNCED");
+    const scores = Number(result.scores_written ?? 0);
     notice.value =
       mode === "SYNCED" || mode === "EXPERIMENT"
-        ? "已同步到 Langfuse（摄入需数秒，稍后点链接即可看到）"
+        ? `已同步到 Langfuse：${String(result.traces ?? 0)} 条 trace、${scores} 条分数（摄入需数秒，稍后点链接即可看到）`
         : `已写入 trace，但当前 Langfuse 无法给出实验详情（${mode}）`;
     await refreshExecution(detail.value.id);
   } catch (cause) {
@@ -248,18 +249,22 @@ async function syncLangfuse() {
 }
 
 function experimentLinkLabel(): string {
-  return execution.value?.langfuse?.baseline_experiment_id
-    ? "在 Langfuse 看与基线的对比 ↗"
-    : "在 Langfuse 看本轮实验 ↗";
+  const lf = execution.value?.langfuse;
+  if (!lf) return "";
+  if (lf.is_baseline) return "在 Langfuse 看本轮（它就是基线）↗";
+  return lf.baseline_experiment_id ? "在 Langfuse 看与基线的对比 ↗" : "在 Langfuse 看本轮实验 ↗";
 }
 
 function experimentHint(): string {
   const lf = execution.value?.langfuse;
   if (!lf) return "";
   if (lf.experiment_url) {
+    if (lf.is_baseline) {
+      return "本轮就是固化基线，只显示自己；看对比请从其他轮点开（会自动带上本轮作基线）。";
+    }
     return lf.baseline_experiment_id
       ? "已带上基线，打开即为对比视图；Langfuse 摄入有数秒延迟。"
-      : "未设置基线，打开只显示本轮；在列表里「设为基线」后链接会自动带上基线。";
+      : "还没有基线实验可带（基线轮未同步），打开只显示本轮。";
   }
   return "尚未同步到 Langfuse，可点「同步到 Langfuse」。";
 }
@@ -445,13 +450,19 @@ onMounted(bootstrap);
       新增证据不足 {{ comparison.summary.newly_unknown.length }} 条
     </p>
     <p class="muted" style="margin-top: 0">
-      每轮的 Langfuse 实验：
+      每轮的 Langfuse 实验（点开即与该轮基线对比）：
       <template v-for="launch in comparison.launches" :key="launch.launch_id">
         <span v-if="launch.experiment_url">
           · <a :href="launch.experiment_url" target="_blank" rel="noreferrer">{{ launch.agent_version }} ↗</a>
         </span>
         <span v-else>· {{ launch.agent_version }}（未同步）</span>
       </template>
+      <span v-if="comparison.langfuse_project_url">
+        · <a :href="comparison.langfuse_project_url" target="_blank" rel="noreferrer">
+          在 Langfuse 里多选对比
+        </a>
+        <span class="muted">（三方以上需在实验列表勾选）</span>
+      </span>
     </p>
     <p v-if="comparison.launches.every((launch) => !launch.experiment_url)" class="muted">
       Langfuse 对比详情：{{

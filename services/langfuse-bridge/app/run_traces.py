@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import secrets
+from dataclasses import dataclass, field
 from typing import Any
 
 from opentelemetry import trace
@@ -49,6 +50,14 @@ def _trace_context(trace_id: str):
     )
 
 
+@dataclass(frozen=True)
+class Emitted:
+    """写 trace 的结果：条数 + 每个条目的根 span id（评分要挂到 observation 上）。"""
+
+    written: int
+    span_ids: dict[str, str] = field(default_factory=dict)
+
+
 def emit_run_traces(
     settings: Settings,
     *,
@@ -58,7 +67,7 @@ def emit_run_traces(
     experiment_id: str | None = None,
     dataset_id: str | None = None,
     description: str | None = None,
-) -> int:
+) -> Emitted:
     """把每个条目写成一条 trace（带 input/output/结论，以及 experiment 身份）。
 
     experiment 属性写在条目根 span 上：
@@ -85,6 +94,7 @@ def emit_run_traces(
     tracer = provider.get_tracer("argus.dataset_run")
 
     written = 0
+    span_ids: dict[str, str] = {}
     try:
         for item in items:
             attributes: dict[str, Any] = {
@@ -124,10 +134,12 @@ def emit_run_traces(
                     "langfuse.experiment.item.root_observation_id",
                     format(span.get_span_context().span_id, "016x"),
                 )
+            span_id = format(span.get_span_context().span_id, "016x")
+            span_ids[item.dataset_item_id] = span_id
             span.end()
             written += 1
     finally:
         # 必须同步刷出：紧接着就要返回链接，异步批次会让"刚同步完却查不到"
         provider.force_flush()
         provider.shutdown()
-    return written
+    return Emitted(written=written, span_ids=span_ids)

@@ -70,11 +70,13 @@ class LangfuseLinkServiceTest {
         assertThat(withBaseline.get("experiment_sync")).isEqualTo("SYNCED");
         assertThat(withBaseline.get("baseline_experiment_id")).isEqualTo("d67ff388dce8cefc");
 
-        // 基线就是自己时不加 baseline（对比自己没有意义）
+        // 基线就是自己时不加 baseline（对比自己没有意义），但要标出来由前端换文案
         java.util.Map<String, Object> selfBaseline =
                 links.block("ds-1", null, "EXPERIMENT", "4a770df3b99ac227", "4a770df3b99ac227");
         assertThat(selfBaseline.get("experiment_url"))
                 .isEqualTo("http://10.102.0.70:13000/project/proj-1/experiments/results?c=4a770df3b99ac227");
+        assertThat(selfBaseline.get("is_baseline")).isEqualTo(true);
+        assertThat(withBaseline.get("is_baseline")).isEqualTo(false);
     }
 
     @Test

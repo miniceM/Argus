@@ -28,6 +28,11 @@ public class LangfuseLinkService {
     /** 可安全公开的定位信息。baseUrl 末尾不带斜杠。 */
     public record Links(String baseUrl, String projectId) {
 
+        /** 项目首页（实验列表在里面，用于手动多选对比）。 */
+        public String projectUrl() {
+            return baseUrl + "/project/" + projectId;
+        }
+
         public String traceUrl(String traceId) {
             if (traceId == null || traceId.isBlank()) {
                 return null;
@@ -72,10 +77,13 @@ public class LangfuseLinkService {
             boolean hasExperiment = "EXPERIMENT".equals(syncMode)
                     && experimentId != null
                     && !experimentId.isBlank();
+            boolean isBaseline = hasExperiment
+                    && baselineExperimentId != null
+                    && baselineExperimentId.equals(experimentId);
             boolean hasBaseline = hasExperiment
                     && baselineExperimentId != null
                     && !baselineExperimentId.isBlank()
-                    && !baselineExperimentId.equals(experimentId);
+                    && !isBaseline;
 
             String experimentUrl = null;
             if (hasExperiment) {
@@ -93,6 +101,8 @@ public class LangfuseLinkService {
             block.put("experiment_url", experimentUrl);
             block.put("experiment_id", hasExperiment ? experimentId : null);
             block.put("baseline_experiment_id", hasBaseline ? baselineExperimentId : null);
+            // 本轮自己就是固化基线时，前端不该提示"未设置基线"
+            block.put("is_baseline", isBaseline);
             String mode = experimentUrl != null
                     ? "SYNCED"
                     : (syncMode == null || syncMode.isBlank() ? "NOT_SYNCED" : syncMode);

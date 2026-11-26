@@ -286,12 +286,20 @@ run 名与 Python 一致（`argus-<launchId 前 12 位>`）。
 | v4（内网 4.68 属于这一类） | `/project/{pid}/experiments/results?c=<实验 id>` | 设置基线后自动追加 `&baseline=<基线实验 id>`，**点开即对比视图** |
 | v3 | `/project/{pid}/datasets/{ds}/runs/{run}` | 走 dataset run |
 
+**分数也必须同步**：Langfuse 的实验对比页按分数名成列。不同步分数时，即使 link 正确，
+页面也只会显示 `No scores selected`，两轮并排没有任何指标可比。所以每条用例的
+数值评分（含布尔 0/1）都会写成本轮 trace 上的 score（名称 = 评测器 id）。
+
 两个必须知道的点：
 
 1. **摄入是异步的**。实测 Cloud 约 10 秒才能查到实验；刚同步完点链接可能看到空页。
    同步响应里的 `experiment_visible=false` 表示"还没被摄入"，**不是失败**。
 2. **基线的实验 id 来自固化基线那一轮**。若基线还没同步过 Langfuse，链接只会带本轮
-   （页面提示"未设置基线"）；把基线轮也同步一次即可自动带上 `baseline=`。
+   （页面提示"还没有基线实验可带"）；把基线轮也同步一次即可自动带上 `baseline=`。
+   若当前这轮**就是**基线，链接不带 `baseline`（对比自己没有意义），页面会写明"它就是基线"。
+
+**多轮并排**：深链只承载一对（baseline + candidate）。三方以上要在 Langfuse 的实验列表里多选，
+横评面板提供了「在 Langfuse 里多选对比」直达项目页。
 
 ### 结论的两个粒度（容易被"顺手统一"改错）
 

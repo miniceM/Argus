@@ -1,0 +1,79 @@
+name: argus-intranet
+
+# Argus 内网部署：A(Bridge) + B(Java) + 前端(Nginx) + PostgreSQL
+#
+# 用法（在 deploy/docker 目录）：
+#   cp .env.example .env
+#   cp argus-bridge.env.example argus-bridge.env
+#   # 填 POSTGRES_PASSWORD / ARGUS_CREDENTIAL_KEY / Langfuse 凭据
+#   docker compose up -d
+#
+# 镜像名由 .env 里的 ARGUS_*_IMAGE 控制；镜像需先在构建机构建好（见 docs/deployment/docker-intranet.md）。
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-argus}
+      POSTGRES_USER: ${POSTGRES_USER:-argus}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 里设置 POSTGRES_PASSWORD}
+      TZ: Asia/Shanghai
+    volumes:
+      - argus-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-argus} -d ${POSTGRES_DB:-argus}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  argus-bridge:
+    image: ${ARGUS_BRIDGE_IMAGE:-argus/langfuse-bridge:0.1.0}
+    env_file:
+      - ./argus-bridge.env
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      # 只绑本机：Bridge 无入站鉴权，不能直接对外。
+      - "127.0.0.1:8099:8099"
+    restart: unless-stopped
+
+  argus-java:
+    image: ${ARGUS_JAVA_IMAGE:-argus/argus-java:0.1.0}
+    environment:
+      ARGUS_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-argus}
+      ARGUS_DB_USER: ${POSTGRES_USER:-argus}
+      ARGUS_DB_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 里设置 POSTGRES_PASSWORD}
+      # 有数据后不可更换：旧凭据会解不开。
+      ARGUS_CREDENTIAL_KEY: ${ARGUS_CREDENTIAL_KEY:?请在 .env 里设置 ARGUS_CREDENTIAL_KEY}
+      # 不能是 dev/latest，否则冻结 Launch 会被拒。
+      ARGUS_BUILD_ID: ${ARGUS_BUILD_ID:-intranet-1}
+      ARGUS_BRIDGE_BASE_URL: http://argus-bridge:8099
+      ARGUS_LANGFUSE_SYNC_ENABLED: ${ARGUS_LANGFUSE_SYNC_ENABLED:-true}
+      ARGUS_WORKER_LEASE_SECONDS: ${ARGUS_WORKER_LEASE_SECONDS:-120}
+      TZ: Asia/Shanghai
+    depends_on:
+      postgres:
+        condition: service_healthy
+      argus-bridge:
+        condition: service_started
+    ports:
+      # 只绑本机：正常入口是前端 Nginx 的 /api 反代。
+      - "127.0.0.1:8090:8090"
+    restart: unless-stopped
+
+  argus-web:
+    image: ${ARGUS_WEB_IMAGE:-argus/argus-web:0.1.0}
+    environment:
+      ARGUS_JAVA_HOST: argus-java
+      ARGUS_JAVA_PORT: "8090"
+      TZ: Asia/Shanghai
+    depends_on:
+      argus-java:
+        condition: service_started
+    ports:
+      - "${ARGUS_WEB_PORT:-8080}:80"
+    restart: unless-stopped
+
+volumes:
+  argus-pg:

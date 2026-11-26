@@ -117,6 +117,8 @@ class _FakeClient:
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
     """不打网络，且每个用例都清掉版本缓存（否则上一个用例的 3.x 会污染下一个）。"""
+    # 后台再确认会起线程，让同步用例保持确定性；单独用例显式测它
+    monkeypatch.setattr(dataset_runs, "_schedule_score_refine", lambda *a, **k: None)
     monkeypatch.setattr(
         dataset_runs,
         "emit_run_traces",
@@ -264,3 +266,60 @@ def test_v4_item_without_scores_writes_nothing():
 
     assert result.scores_written == 0
     assert client.scores_created == []
+
+
+def test_refine_rewrites_scores_once_experiment_is_visible():
+    """摄入完成后重写一遍分数：此时 observation 一定已落地，绑定更稳。"""
+    client = _FakeClient(version="4.68.0", experiment_visible=True)
+    request = _request()
+
+    result = dataset_runs._refine_scores(
+        client=client,
+        request=request,
+        experiment_id="7233493ad30a9243",
+        span_ids={"i-1": "0" * 15 + "1"},
+        total_seconds=1.0,
+        interval_seconds=0.01,
+    )
+
+    assert result == (1, 0)
+    assert client.scores_created[0]["observation_id"] == "0" * 15 + "1"
+    assert client.scores_created[0]["id"] == "score:argus-abc123456789:i-1:intent_match"
+
+
+def test_refine_skips_when_experiment_never_becomes_visible():
+    """一直不可见就放弃，不能无限重试把线程挂住。"""
+    client = _FakeClient(version="4.68.0", experiment_visible=False)
+
+    result = dataset_runs._refine_scores(
+        client=client,
+        request=_request(),
+        experiment_id="7233493ad30a9243",
+        span_ids={"i-1": "0" * 15 + "1"},
+        total_seconds=0.05,
+        interval_seconds=0.01,
+    )
+
+    assert result is None
+    assert client.scores_created == []
+
+
+def test_refine_swallows_errors_and_keeps_first_write(monkeypatch):
+    """后台 daemon 线程里任何异常都必须被吞掉，不能打到 stderr / 影响首次写入结果。"""
+    client = _FakeClient(version="4.68.0", experiment_visible=True)
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("upstream closed")
+
+    monkeypatch.setattr(dataset_runs, "write_item_scores", _boom)
+
+    result = dataset_runs._refine_scores(
+        client=client,
+        request=_request(),
+        experiment_id="7233493ad30a9243",
+        span_ids={"i-1": "0" * 15 + "1"},
+        total_seconds=1.0,
+        interval_seconds=0.01,
+    )
+
+    assert result is None

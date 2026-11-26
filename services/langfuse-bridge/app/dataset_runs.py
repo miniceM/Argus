@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import threading
+import time
 from datetime import UTC
 from typing import Any
 
@@ -115,6 +117,17 @@ def _write_experiment(
         span_ids=emitted.span_ids,
     )
 
+    # 后台"再确认"：等实验可见（即 trace/observation 已落地）后，用同一批 score id
+    # 再写一遍，把分数重新指到根 observation。首次写入通常已经绑上（实测如此），
+    # 这一步是兜底：摄入慢或首次被丢掉 observation 时，这里能自愈。
+    _schedule_score_refine(
+        client,
+        request=request,
+        experiment_id=experiment_id,
+        span_ids=emitted.span_ids,
+        scores=scores_written,
+    )
+
     project_id = _project_id(client, settings)
     visible = _experiment_visible(client, experiment_id)
     logger.info(
@@ -140,6 +153,112 @@ def _write_experiment(
         items_skipped=0,
         items_failed=0,
     )
+
+
+def _schedule_score_refine(
+    client: Any,
+    *,
+    request: DatasetRunRequest,
+    experiment_id: str,
+    span_ids: dict[str, str],
+    scores: int,
+    total_seconds: float = 60.0,
+    interval_seconds: float = 5.0,
+) -> None:
+    """起一个后台线程做分数再确认，不阻塞同步响应。
+
+    为什么要等：OTLP 摄入是异步的，分数如果赶在 observation 落地前写入，
+    极端情况下 Langfuse 只能把它挂在 trace 上。等实验可见后再写一遍，
+    observation 一定已存在，绑定就稳定了。同 id 写入是 upsert，不会产生重复分数。
+
+    client 生命周期边界：本线程会跨请求存活，因此只在「共享实例」路径下可靠——
+    Java 的自动同步不带 X-Langfuse-* 头，get_gateway 复用 app.state.gateway，
+    请求结束不会 close()。若将来带请求级凭据直调 /api/v1/dataset-runs，
+    get_gateway 会在 finally 里 shutdown 该 client，再确认将失效（首次写入不受影响）。
+    届时应改为让本线程自建独立 client，而不是复用即将被关闭的那个。
+    """
+    if scores <= 0 or not span_ids:
+        return
+
+    threading.Thread(
+        target=_refine_scores,
+        kwargs={
+            "client": client,
+            "request": request,
+            "experiment_id": experiment_id,
+            "span_ids": span_ids,
+            "total_seconds": total_seconds,
+            "interval_seconds": interval_seconds,
+        },
+        name=f"score-refine-{experiment_id}",
+        daemon=True,
+    ).start()
+
+
+def _refine_scores(
+    *,
+    client: Any,
+    request: DatasetRunRequest,
+    experiment_id: str,
+    span_ids: dict[str, str],
+    total_seconds: float = 60.0,
+    interval_seconds: float = 5.0,
+) -> tuple[int, int] | None:
+    """等实验可见后重写一遍分数；不可见或出错都返回 None（保留首次写入的结果）。
+
+    这是 daemon 线程：任何未捕获异常都会被 threading 打到 stderr，既污染日志又无人重试，
+    所以整段包在 try 里——再确认是"尽力而为"，绝不能反过来影响已经返回给 Java 的同步结果。
+    """
+    try:
+        if not _wait_experiment(
+            client, experiment_id, total_seconds=total_seconds, interval_seconds=interval_seconds
+        ):
+            logger.info("实验 %s 在 %.0fs 内仍不可见，跳过分数再确认", experiment_id, total_seconds)
+            return None
+        written, skipped = write_item_scores(
+            client,
+            run_name=request.run_name,
+            environment=request.environment,
+            items=request.items,
+            span_ids=span_ids,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("分数再确认失败（保留首次写入结果）%s: %s", experiment_id, exc)
+        return None
+    logger.info("分数再确认完成 %s（written=%s skipped=%s）", experiment_id, written, skipped)
+    return written, skipped
+
+
+def _wait_experiment(
+    client: Any,
+    experiment_id: str,
+    *,
+    total_seconds: float,
+    interval_seconds: float,
+) -> bool:
+    """轮询实验是否已可见（最多 total_seconds 秒）。"""
+    deadline = time.monotonic() + total_seconds
+    while time.monotonic() < deadline:
+        try:
+            page = client.api.experiments.list(
+                from_start_time=_since_yesterday(),
+                id=experiment_id,
+                limit=1,
+                request_options={"max_retries": 0},
+            )
+            if getattr(page, "data", None):
+                return True
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("等待实验可见失败: %s", exc)
+            return False
+        time.sleep(interval_seconds)
+    return False
+
+
+def _since_yesterday():
+    from datetime import UTC, datetime, timedelta
+
+    return datetime.now(UTC) - timedelta(days=1)
 
 
 def _experiment_visible(

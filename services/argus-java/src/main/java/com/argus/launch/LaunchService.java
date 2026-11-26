@@ -53,6 +53,7 @@ public class LaunchService {
     private final RunnerIdentity runner;
     private final LangfuseBridgeClient bridge;
     private final LaunchRepository repository;
+    private final DatasetSnapshotRepository snapshots;
     private final ObjectMapper mapper;
 
     public LaunchService(
@@ -62,6 +63,7 @@ public class LaunchService {
             RunnerIdentity runner,
             LangfuseBridgeClient bridge,
             LaunchRepository repository,
+            DatasetSnapshotRepository snapshots,
             ObjectMapper mapper) {
         this.agentRepository = agentRepository;
         this.versionRepository = versionRepository;
@@ -69,6 +71,7 @@ public class LaunchService {
         this.runner = runner;
         this.bridge = bridge;
         this.repository = repository;
+        this.snapshots = snapshots;
         this.mapper = mapper;
     }
 
@@ -103,6 +106,17 @@ public class LaunchService {
         String environment = resolveEnvironment(request.environment(), spec);
 
         DatasetSnapshot snapshot = bridge.dataset(datasetName, blankToNull(request.datasetVersion()), credentials);
+
+        // 冻结的同时把快照内容单独登记一份：Launch 只存 digest，而"digest 到底对应哪些题目"
+        // 必须能自证。Langfuse 上的数据集之后被编辑，也不影响已发生评测的可追溯性。
+        snapshots.recordIfAbsent(new DatasetSnapshotRepository.SnapshotRow(
+                snapshot.snapshotDigest(),
+                snapshot.datasetName(),
+                snapshot.datasetId(),
+                snapshot.datasetVersion(),
+                snapshot.itemsCount(),
+                writeJson(ManifestBuilder.datasetBlock(snapshot)),
+                OffsetDateTime.now(ZoneOffset.UTC)));
 
         List<EvaluatorDefinition> selected = selectEvaluators(request.evaluatorIds());
         List<EvaluatorBinding> bindings =

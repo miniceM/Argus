@@ -156,3 +156,30 @@ ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_sync_mode VARC
 
 -- Langfuse v4 的实验 id：experiments/results?c=<id> 用它拼链接
 ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_experiment_id VARCHAR(64);
+
+-- 不可变数据集快照修订：同一 digest 只存一份。
+-- Launch 只引用 snapshot_digest；即使 Langfuse 上的数据集后来被改，这一轮到底用了哪份内容仍可追溯。
+CREATE TABLE IF NOT EXISTS dataset_snapshots (
+    snapshot_digest VARCHAR(64) PRIMARY KEY,
+    dataset_name    VARCHAR(200) NOT NULL,
+    dataset_id      VARCHAR(200) NOT NULL,
+    dataset_version VARCHAR(64) NOT NULL,
+    item_count      INT NOT NULL,
+    dataset_json    VARCHAR(10000000) NOT NULL,
+    created_at      TIMESTAMP(6) WITH TIME ZONE NOT NULL
+);
+
+-- 发布门禁：fail-closed。结论与理由一起落库，能回答"为什么放行/拦截"。
+CREATE TABLE IF NOT EXISTS release_gates (
+    id                  VARCHAR(36) PRIMARY KEY,
+    agent_id            VARCHAR(64) NOT NULL,
+    environment         VARCHAR(64) NOT NULL,
+    candidate_launch_id VARCHAR(36) NOT NULL,
+    baseline_launch_id  VARCHAR(36),
+    snapshot_digest     VARCHAR(64) NOT NULL,
+    decision            VARCHAR(16) NOT NULL,
+    reasons_json        VARCHAR(100000) NOT NULL,
+    created_at          TIMESTAMP(6) WITH TIME ZONE NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_release_gates_agent ON release_gates (agent_id, environment, created_at);

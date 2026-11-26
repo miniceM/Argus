@@ -269,6 +269,29 @@ async function reevaluate() {
 }
 
 /**
+ * 发布门禁：fail-closed。候选轮必须有基线且可比、结论 pass、无回归、无新增 unknown，
+ * 否则一律拦截并把理由全部列出（不是只给第一条）。
+ */
+async function runReleaseGate() {
+  if (!detail.value) return;
+  error.value = null;
+  notice.value = null;
+  saving.value = true;
+  try {
+    const gate = await api.releaseGate(detail.value.id);
+    const reasons = Array.isArray(gate.reasons) ? (gate.reasons as string[]).join("；") : "";
+    notice.value =
+      gate.decision === "PASSED"
+        ? "发布门禁：通过（与基线可比、结论 pass、无回归）"
+        : `发布门禁：拦截 —— ${reasons || "原因未返回"}`;
+  } catch (cause) {
+    error.value = describeError(cause);
+  } finally {
+    saving.value = false;
+  }
+}
+
+/**
  * 手动同步到 Langfuse：自动同步失败（Bridge 不可用、凭据临时失效）后的补救入口。
  * 同一轮重复同步是覆盖而不是新增，所以可以放心重试。
  */
@@ -582,6 +605,14 @@ onMounted(bootstrap);
           @click="reevaluate"
         >
           重评（不重调）
+        </button>
+        <button
+          v-if="execution && ['COMPLETED', 'PARTIAL_FAILED', 'FAILED'].includes(execution.status)"
+          class="ghost"
+          :disabled="saving"
+          @click="runReleaseGate"
+        >
+          发布门禁
         </button>
         <button
           v-if="execution && ['COMPLETED', 'FAILED', 'PARTIAL_FAILED'].includes(execution.status)

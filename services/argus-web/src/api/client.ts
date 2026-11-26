@@ -140,6 +140,11 @@ export const api = {
     ),
   execution: (id: string) =>
     request<ExecutionStatus>("/api/v1/experiment-launches/" + encode(id) + "/execution"),
+  /** 发布门禁：候选轮必须有基线且可比、结论 pass、无回归、无新增 unknown，否则拦截 */
+  releaseGate: (candidateLaunchId: string) =>
+    json<Record<string, unknown>>("/api/v1/release-gates", "POST", {
+      candidate_launch_id: candidateLaunchId,
+    }),
   /** 同 Agent 多轮横评；后端会先校验可比性（数据集快照/环境/指标集合） */
   compareLaunches: (body: { launch_ids: string[]; baseline_launch_id?: string }) =>
     json<ComparisonResult>("/api/v1/launch-comparisons", "POST", body),

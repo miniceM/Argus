@@ -134,6 +134,21 @@ public class LaunchComparisonService {
         return build(rows, baselineId, baselineSource, stored, note);
     }
 
+    /**
+     * 只做可比性检查，不抛异常、不组装对比结果。
+     *
+     * <p>供 ReleaseGate 复用：门禁要把"不可比"判成 BLOCKED 并留理由，
+     * 而不是像横评接口那样直接 409（那会让"拦截"变成"接口报错"）。
+     */
+    public List<String> checkComparability(List<String> launchIds) {
+        List<LaunchRepository.LaunchRow> rows = new ArrayList<>();
+        for (String id : launchIds) {
+            rows.add(launches.findById(id).orElseThrow(
+                    () -> ApiException.notFound("LAUNCH_NOT_FOUND", "Launch 不存在: " + id)));
+        }
+        return comparabilityReasons(rows);
+    }
+
     // ---- 可比性 ----
 
     private List<String> comparabilityReasons(List<LaunchRepository.LaunchRow> rows) {

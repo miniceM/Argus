@@ -92,6 +92,10 @@ public class ReleaseGateService {
             reasons.add("BASELINE_NOT_FOUND: 基线 " + baselineId + " 不存在");
         } else if (!TERMINAL.contains(baseline.status())) {
             reasons.add("BASELINE_NOT_TERMINAL: 基线状态为 " + baseline.status());
+        } else if (baseline.id().equals(candidate.id())) {
+            // 候选就是基线：没有"新版本"可比，横评接口也会因重复选择而报错。
+            // 门禁在这里必须明确拦截，而不是拿旧基线给自己放行。
+            reasons.add("SAME_AS_BASELINE: 候选轮就是基线本身，没有新的发布证据");
         } else {
             List<String> incomparable = comparisons.checkComparability(List.of(baseline.id(), candidate.id()));
             if (!incomparable.isEmpty()) {

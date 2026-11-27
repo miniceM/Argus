@@ -142,6 +142,16 @@ RUN pip install --no-index --find-links=./wheels -r requirements.txt
 
 ## 5. 运行
 
+> **完整部署流程（导入镜像 → 配置 → 启动 → 验收 → 备份/升级/回滚）见
+> [`intranet-deploy.md`](./intranet-deploy.md)**。一键脚本：
+
+```bash
+cd deploy/docker
+./deploy.sh install --images /opt/argus/argus-images-0.1.0.tar.gz --port 8080
+```
+
+手工方式（脚本不可用时排障）：
+
 ```bash
 cd deploy/docker
 cp .env.example .env

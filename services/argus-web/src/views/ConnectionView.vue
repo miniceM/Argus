@@ -43,8 +43,9 @@ onMounted(loadHealth);
 <template>
   <h1>连接与凭据</h1>
   <p class="subtitle">
-    这里填写的 pk/sk 只存在于当前页面内存，随请求转发给 Bridge；Bridge 不持久化、不回显。
-    留空则使用 Bridge 自身的环境配置。
+    这里填写的 pk/sk 只存在于当前页面内存，用于「校验连接」和「注册 Agent 时自动带入」；
+    页面本身不持久化、也不回显。真正生效的是 Agent 上绑定的 Langfuse：
+    到「Agent 与版本」注册或换绑后，该 Agent 的每次评测都会复用这条绑定。
   </p>
 
   <div v-if="healthError" class="alert error">链路不可达：{{ healthError }}</div>
@@ -59,7 +60,7 @@ onMounted(loadHealth);
       Bridge：
       <template v-if="bridgeHealth">
         <span class="badge ok">{{ bridgeHealth.bridge_version }}</span>
-        <!-- A 不再保存连接信息：凭据由本页填写、随每次请求透传 -->
+        <!-- A 不保存连接信息：本页凭据只用于校验与带入 Agent 绑定 -->
         <span class="badge ok">凭据按请求透传</span>
       </template>
       <span v-else class="badge muted">检测中…</span>

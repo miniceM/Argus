@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { api, describeError } from "../api/client";
+import { useCredentials } from "../stores/credentials";
 import type { AgentVersionView, AgentView, CredentialView } from "../api/types";
 
 const agents = ref<AgentView[]>([]);
@@ -13,8 +14,23 @@ const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
 const loading = ref(false);
 
-const agentForm = ref({ id: "", name: "", description: "" });
+/** Langfuse 连接的转发凭据：注册 Agent 时顺手带入，避免同一份密钥重复手输。 */
+const forwarded = useCredentials();
+
+const agentForm = ref({
+  id: "",
+  name: "",
+  description: "",
+  baseUrl: "",
+  publicKey: "",
+  secretKey: "",
+  projectId: "",
+});
 const savingAgent = ref(false);
+
+/** 换绑表单。密钥不回显，所以 pk/sk 必须重新填写；base_url/project_id 预填当前值。 */
+const bindForm = ref({ baseUrl: "", publicKey: "", secretKey: "", projectId: "" });
+const savingBind = ref(false);
 
 const versionForm = ref({
   version: "",
@@ -49,19 +65,47 @@ async function loadAgents() {
   }
 }
 
+/** 三项齐全才构成有效绑定；一个都没填表示"先不绑定"。 */
+function langfusePayload(form: { baseUrl: string; publicKey: string; secretKey: string; projectId: string }) {
+  const baseUrl = form.baseUrl.trim();
+  const publicKey = form.publicKey.trim();
+  const secretKey = form.secretKey.trim();
+  if (baseUrl === "" && publicKey === "" && secretKey === "") {
+    return null;
+  }
+  if (baseUrl === "" || publicKey === "" || secretKey === "") {
+    throw new Error("Langfuse 地址 / Public Key / Secret Key 需要同时填写");
+  }
+  const payload: { base_url: string; public_key: string; secret_key: string; project_id?: string } = {
+    base_url: baseUrl,
+    public_key: publicKey,
+    secret_key: secretKey,
+  };
+  if (form.projectId.trim() !== "") payload.project_id = form.projectId.trim();
+  return payload;
+}
+
 async function createAgent() {
   savingAgent.value = true;
   error.value = null;
   notice.value = null;
   try {
-    const body: { id?: string; name: string; description?: string } = {
-      name: agentForm.value.name.trim(),
-    };
+    const body: {
+      id?: string;
+      name: string;
+      description?: string;
+      langfuse?: { base_url: string; public_key: string; secret_key: string; project_id?: string };
+    } = { name: agentForm.value.name.trim() };
     if (agentForm.value.id.trim() !== "") body.id = agentForm.value.id.trim();
     if (agentForm.value.description.trim() !== "") body.description = agentForm.value.description.trim();
+    const langfuse = langfusePayload(agentForm.value);
+    if (langfuse) body.langfuse = langfuse;
+
     const created = await api.createAgent(body);
-    notice.value = `已注册 Agent ${created.id}`;
-    agentForm.value = { id: "", name: "", description: "" };
+    notice.value = created.langfuse_bound
+      ? `已注册 Agent ${created.id}，并绑定 Langfuse（${created.langfuse_base_url}）`
+      : `已注册 Agent ${created.id}；未绑定 Langfuse，发起评测前需要先绑定`;
+    agentForm.value = { id: "", name: "", description: "", baseUrl: "", publicKey: "", secretKey: "", projectId: "" };
     await loadAgents();
     await select(created);
   } catch (cause) {
@@ -71,10 +115,56 @@ async function createAgent() {
   }
 }
 
+async function bindLangfuse() {
+  if (!selected.value) return;
+  savingBind.value = true;
+  error.value = null;
+  notice.value = null;
+  try {
+    const payload = langfusePayload(bindForm.value);
+    if (!payload) {
+      throw new Error("换绑需要重新填写 Secret Key（密钥不回显）");
+    }
+    const updated = await api.bindAgentLangfuse(selected.value.id, payload);
+    notice.value = `已为 ${updated.id} 绑定 Langfuse（${updated.langfuse_base_url}）；只影响之后新发起的评测`;
+    bindForm.value = { baseUrl: "", publicKey: "", secretKey: "", projectId: "" };
+    await loadAgents();
+    selected.value = agents.value.find((item) => item.id === updated.id) ?? updated;
+  } catch (cause) {
+    error.value = describeError(cause);
+  } finally {
+    savingBind.value = false;
+  }
+}
+
+async function unbindLangfuse() {
+  if (!selected.value) return;
+  savingBind.value = true;
+  error.value = null;
+  notice.value = null;
+  try {
+    const updated = await api.unbindAgentLangfuse(selected.value.id);
+    notice.value = `已解绑 ${updated.id} 的 Langfuse；历史评测不受影响，但该 Agent 暂时无法发起新评测`;
+    await loadAgents();
+    selected.value = agents.value.find((item) => item.id === updated.id) ?? updated;
+  } catch (cause) {
+    error.value = describeError(cause);
+  } finally {
+    savingBind.value = false;
+  }
+}
+
 async function select(agent: AgentView) {
   selected.value = agent;
   detail.value = null;
-  notice.value = null;
+  // 不清 notice：注册/绑定成功后紧跟着 select，清了用户就看不到结果反馈了。
+  // 换绑表单预填标识；密钥不回显，必须重新输入
+  bindForm.value = {
+    baseUrl: agent.langfuse_base_url ?? "",
+    publicKey: "",
+    secretKey: "",
+    projectId: agent.langfuse_project_id ?? "",
+  };
   try {
     versions.value = (await api.versions(agent.id)).versions;
   } catch (cause) {
@@ -133,7 +223,14 @@ async function showDetail(item: AgentVersionView) {
   }
 }
 
-onMounted(loadAgents);
+onMounted(async () => {
+  // 「连接与凭据」里已填过的凭据直接带入注册表单，省去同一份密钥重复手输
+  agentForm.value.baseUrl = forwarded.state.baseUrl;
+  agentForm.value.publicKey = forwarded.state.publicKey;
+  agentForm.value.secretKey = forwarded.state.secretKey;
+  agentForm.value.projectId = forwarded.state.projectId;
+  await loadAgents();
+});
 </script>
 
 <template>
@@ -167,6 +264,30 @@ onMounted(loadAgents);
         </button>
       </div>
     </div>
+
+    <h3 style="margin: 18px 0 6px">Langfuse 绑定</h3>
+    <p class="muted" style="margin: 0 0 10px">
+      绑在 Agent 上：之后所有评测、结果同步与深链都用它，不必每轮重复填写。
+      已绑定的 Agent 也可以在下方「Langfuse 绑定」卡片里换绑或解绑。
+    </p>
+    <div class="grid">
+      <div>
+        <label for="agent-lf-base">Langfuse 地址</label>
+        <input id="agent-lf-base" v-model="agentForm.baseUrl" placeholder="https://cloud.langfuse.com" />
+      </div>
+      <div>
+        <label for="agent-lf-pk">Public Key</label>
+        <input id="agent-lf-pk" v-model="agentForm.publicKey" placeholder="pk-lf-…" />
+      </div>
+      <div>
+        <label for="agent-lf-sk">Secret Key</label>
+        <input id="agent-lf-sk" v-model="agentForm.secretKey" type="password" placeholder="sk-lf-…" />
+      </div>
+      <div>
+        <label for="agent-lf-project">Project ID（可选）</label>
+        <input id="agent-lf-project" v-model="agentForm.projectId" placeholder="凭据可访问多个项目时必填" />
+      </div>
+    </div>
   </div>
 
   <div class="card">
@@ -179,6 +300,7 @@ onMounted(loadAgents);
           <th>ID</th>
           <th>名称</th>
           <th>版本数</th>
+          <th>Langfuse</th>
           <th>状态</th>
           <th></th>
         </tr>
@@ -188,6 +310,12 @@ onMounted(loadAgents);
           <td class="mono">{{ agent.id }}</td>
           <td>{{ agent.name }}</td>
           <td>{{ agent.version_count }}</td>
+          <td>
+            <span v-if="agent.langfuse_bound" class="badge ok" :title="agent.langfuse_base_url ?? ''">
+              已绑定{{ agent.langfuse_project_id ? " · " + agent.langfuse_project_id : "" }}
+            </span>
+            <span v-else class="badge warn">未绑定</span>
+          </td>
           <td>
             <span class="badge" :class="agent.status === 'active' ? 'ok' : 'muted'">{{ agent.status }}</span>
           </td>
@@ -200,6 +328,49 @@ onMounted(loadAgents);
   </div>
 
   <template v-if="selected">
+    <div class="card">
+      <h2>Langfuse 绑定 · {{ selected.id }}</h2>
+      <p class="muted" style="margin-top: 0">
+        当前：
+        <span v-if="selected.langfuse_bound" class="badge ok">已绑定</span>
+        <span v-else class="badge warn">未绑定（无法发起评测）</span>
+        <span v-if="selected.langfuse_base_url" class="mono"> · {{ selected.langfuse_base_url }}</span>
+        <span v-if="selected.langfuse_project_id" class="mono"> · {{ selected.langfuse_project_id }}</span>
+      </p>
+      <p class="muted" style="margin-top: 0">
+        换绑只影响之后新发起的评测：已冻结的评测各自保存着当时的凭据快照，历史可追溯性不变。
+        密钥不回显，换绑需要重新填写 Secret Key。
+      </p>
+      <div class="grid">
+        <div>
+          <label for="bind-base">Langfuse 地址</label>
+          <input id="bind-base" v-model="bindForm.baseUrl" placeholder="https://cloud.langfuse.com" />
+        </div>
+        <div>
+          <label for="bind-pk">Public Key</label>
+          <input id="bind-pk" v-model="bindForm.publicKey" placeholder="pk-lf-…" />
+        </div>
+        <div>
+          <label for="bind-sk">Secret Key</label>
+          <input id="bind-sk" v-model="bindForm.secretKey" type="password" placeholder="sk-lf-…" />
+        </div>
+        <div>
+          <label for="bind-project">Project ID（可选）</label>
+          <input id="bind-project" v-model="bindForm.projectId" placeholder="凭据可访问多个项目时必填" />
+        </div>
+      </div>
+      <div class="row" style="margin-top: 12px">
+        <div style="flex: 0">
+          <button :disabled="savingBind" @click="bindLangfuse">
+            {{ savingBind ? "保存中…" : selected.langfuse_bound ? "换绑" : "绑定" }}
+          </button>
+        </div>
+        <div v-if="selected.langfuse_bound" style="flex: 0">
+          <button class="ghost" :disabled="savingBind" @click="unbindLangfuse">解绑</button>
+        </div>
+      </div>
+    </div>
+
     <div class="card">
       <h2>注册新版本 · {{ selected.id }}</h2>
       <div class="grid">

@@ -48,9 +48,10 @@ vi .env
 
 一般不用改：`ARGUS_WEB_PORT=50015`、镜像 tag（`ARGUS_*_IMAGE`）。
 
-> **Langfuse 凭据不写在这里。** 部署后在前端「连接与凭据」页填写（浏览器本地保存，
-> 随每次请求透传）；每轮评测创建时会把凭据加密存进该轮 Launch，后台同步时由 B 解密再透传给 A。
-> A 不再读任何 `LANGFUSE_*` 环境变量。
+> **Langfuse 凭据不写在这里。** 绑定在 **Agent 上**：部署后在前端「Agent 与版本」注册 Agent 时
+> 填 `Base URL / Public Key / Secret Key`（之后也可在同一个 Agent 上换绑/解绑）。
+> 每次评测直接复用这条绑定，不必逐轮重填；发起评测时 B 会把当时生效的凭据再加密冻结进这一轮，
+> 所以 Agent 换绑不会影响历史轮次的可追溯性。A 不读任何 `LANGFUSE_*` 环境变量。
 
 ## 4. compose 需要配什么
 
@@ -98,10 +99,11 @@ docker compose --env-file .env -f docker-compose.intranet.yml up -d
 页面验收：
 
 1. 打开 `http://<内网IP>:50015`；
-2. 进「连接与凭据」，填 Langfuse `Base URL / Public Key / Secret Key`，保存；
-   点「校验连接」应返回 `verified=true`；
+2. 进「Agent 与版本」，注册 Agent 时填 Langfuse `Base URL / Public Key / Secret Key`
+   （三项齐全才算绑定成功，列表里会显示「已绑定」）；
+   也可先去「连接与凭据」点「校验连接」确认凭据可用，那边填过的值会自动带入注册表单；
 3. 「数据集快照」填数据集名，能看到 items；
-4. 「评测任务」创建并执行一轮，能出质量结论。
+4. 「评测任务」创建并执行一轮，能出质量结论。未绑定 Langfuse 的 Agent 会被前端直接拦下。
 
 ## 7. 日常命令
 
@@ -117,7 +119,7 @@ docker compose -f docker-compose.intranet.yml logs -f --tail=200 argus-java
 
 | 现象 | 处理 |
 |---|---|
-| 页面提示 `LANGFUSE_CREDENTIAL_REQUIRED` | 没在「连接与凭据」填凭据，或浏览器清了本地存储 |
+| 页面提示 `AGENT_LANGFUSE_NOT_BOUND` | 该 Agent 还没绑定 Langfuse：去「Agent 与版本」绑定后再发起评测 |
 | 前端 502 | B 未就绪：`logs argus-java` |
 | B 启动即退出 | `ARGUS_CREDENTIAL_KEY` 不是 base64 32 字节，或 PG 未 healthy |
 | 冻结 Launch 报 `RUNNER_IDENTITY_UNAVAILABLE` | `ARGUS_BUILD_ID` 为空或 `dev/latest` |

@@ -7,8 +7,19 @@ CREATE TABLE IF NOT EXISTS agents (
     name        VARCHAR(200)  NOT NULL,
     description VARCHAR(2000),
     status      VARCHAR(32)   NOT NULL,
-    created_at  TIMESTAMP(6) WITH TIME ZONE NOT NULL
+    created_at  TIMESTAMP(6) WITH TIME ZONE NOT NULL,
+    -- Agent 级 Langfuse 绑定：pk/sk 用 AES-GCM 加密，base_url/project_id 非密文（拼深链用）。
+    langfuse_ciphertext VARCHAR(8000),
+    langfuse_nonce      VARCHAR(64),
+    langfuse_base_url   VARCHAR(2000),
+    langfuse_project_id VARCHAR(200)
 );
+
+-- 老库补列：绑定从"每轮评测"上移到"Agent"后新增（幂等）。
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS langfuse_ciphertext VARCHAR(8000);
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS langfuse_nonce VARCHAR(64);
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS langfuse_base_url VARCHAR(2000);
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS langfuse_project_id VARCHAR(200);
 
 CREATE TABLE IF NOT EXISTS agent_versions (
     id          VARCHAR(36)   PRIMARY KEY,

@@ -19,8 +19,9 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 评测任务的冻结与查询。
  *
- * <p>创建时的 Langfuse 凭据与只读接口一致：可选 `X-Langfuse-*` 头；
- * 三项都缺时由 A 用自身环境配置访问。载荷里绝不回显密钥。
+ * <p>Langfuse 连接来自 **Agent 级绑定**，创建评测不再要求逐个传凭据。
+ * `X-Langfuse-*` 头仅作兜底（Agent 未绑定时使用，用于脚本/调试），不会回写 Agent。
+ * 载荷里绝不回显密钥。
  */
 @RestController
 @RequestMapping("/api/v1")

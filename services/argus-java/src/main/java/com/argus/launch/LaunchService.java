@@ -80,7 +80,17 @@ public class LaunchService {
         this.mapper = mapper;
     }
 
-    public LaunchView create(CreateLaunchRequest request, LangfuseCredentials credentials) {
+    /**
+     * 冻结一轮评测。
+     *
+     * <p>Langfuse 连接来自 **Agent 级绑定**（注册 Agent 时绑定，或 `PUT /agents/{id}/langfuse` 换绑），
+     * 每轮评测不必重复传凭据。`fallbackCredentials` 只为兼容脚本/调试场景保留：
+     * Agent 未绑定时才使用，且不会回写到 Agent。
+     *
+     * <p>无论来源是哪一种，凭据都会加密冻结进本轮 Launch——Agent 之后换绑不影响历史可追溯性，
+     * 后台同步与托管评分采纳也只读本轮的快照。
+     */
+    public LaunchView create(CreateLaunchRequest request, LangfuseCredentials fallbackCredentials) {
         String agentId = requireText(request.agentId(), "agent_id");
         String agentVersion = requireText(request.agentVersion(), "agent_version");
         String datasetName = requireText(request.datasetName(), "dataset_name");
@@ -92,19 +102,6 @@ public class LaunchService {
             }
         }
 
-        // 每轮评测必须绑定一个 Langfuse：A 不再读环境凭据，读数据集与后续同步都靠它。
-        if (credentials == null) {
-            throw ApiException.badRequest(
-                    "LANGFUSE_CREDENTIAL_REQUIRED",
-                    "创建评测必须绑定 Langfuse 凭据（X-Langfuse-Base-Url / Public-Key / Secret-Key）");
-        }
-        if (!credentialCodec.available()) {
-            throw ApiException.conflict(
-                    "CREDENTIAL_KEY_UNAVAILABLE",
-                    "未配置 ARGUS_CREDENTIAL_KEY，无法加密保存 Langfuse 凭据");
-        }
-        CredentialCipher.Sealed sealed = credentialCodec.seal(credentials);
-
         // 身份检查放在最前：身份不可用是环境问题，不该等到查完 Agent 才暴露，
         // 也不该因为"Agent 恰好不存在"而给出误导性的 404。
         Map<String, Object> runnerPayload = runner.requireReliable();
@@ -115,6 +112,29 @@ public class LaunchService {
         if (!"active".equals(agent.status())) {
             throw ApiException.conflict("AGENT_DISABLED", "Agent 当前不可发起评测: " + agent.status());
         }
+
+        // Agent 绑定优先：这才是常规路径。header 兜底只为兼容老脚本，不回写 Agent。
+        LangfuseCredentials credentials = credentialCodec.open(
+                agent.langfuseCiphertext(), agent.langfuseNonce());
+        String connectionSource = "BOUND";
+        if (credentials == null) {
+            credentials = fallbackCredentials;
+            connectionSource = "REQUEST_SCOPED";
+        }
+        if (credentials == null) {
+            throw ApiException.badRequest(
+                    "AGENT_LANGFUSE_NOT_BOUND",
+                    "Agent " + agentId + " 还没绑定 Langfuse，请先绑定（PUT /api/v1/agents/"
+                            + agentId + "/langfuse），之后再发起评测");
+        }
+        if (!credentialCodec.available()) {
+            throw ApiException.conflict(
+                    "CREDENTIAL_KEY_UNAVAILABLE",
+                    "未配置 ARGUS_CREDENTIAL_KEY，无法加密保存 Langfuse 凭据");
+        }
+        // 冻结一份凭据快照到本轮：Agent 换绑后，这一轮的证据仍能自证落在哪个项目。
+        CredentialCipher.Sealed sealed = credentialCodec.seal(credentials);
+
         AgentVersionRepository.VersionRow version = versionRepository
                 .findByAgentAndVersion(agentId, agentVersion)
                 .orElseThrow(() -> ApiException.notFound(
@@ -151,7 +171,7 @@ public class LaunchService {
                 bindings,
                 policy,
                 runnerPayload,
-                langfuseConnection(credentials),
+                langfuseConnection(credentials, connectionSource),
                 environment,
                 executionPolicy(spec, maxConcurrency));
 
@@ -348,20 +368,17 @@ public class LaunchService {
     }
 
     /**
-     * 记录本次访问 Langfuse 的"来源"，但**不落任何密钥**。
-     * 请求头带凭据时标记 REQUEST_SCOPED，否则是 A 的环境配置。
+     * 记录本轮访问 Langfuse 的"路由来源"，但**不落任何密钥**。
+     *
+     * <p>`BOUND` 与 Python 的取值一致：来自 Agent 级绑定；`REQUEST_SCOPED` 是 Java 侧
+     * 额外保留的兜底来源（Agent 未绑定、请求头临时给了凭据）。两种来源都在冻结时
+     * 固化了 base_url / project_id，之后 Agent 换绑也不会改变这一轮的记录。
      */
-    private Map<String, Object> langfuseConnection(LangfuseCredentials credentials) {
+    private Map<String, Object> langfuseConnection(LangfuseCredentials credentials, String source) {
         Map<String, Object> connection = new LinkedHashMap<>();
-        if (credentials == null) {
-            connection.put("source", "GLOBAL_ENV");
-            connection.put("base_url", null);
-            connection.put("project_id", null);
-        } else {
-            connection.put("source", "REQUEST_SCOPED");
-            connection.put("base_url", credentials.baseUrl());
-            connection.put("project_id", credentials.projectId());
-        }
+        connection.put("source", source);
+        connection.put("base_url", credentials.baseUrl());
+        connection.put("project_id", credentials.projectId());
         connection.put("credential_id", null);
         connection.put("credential_version", null);
         return connection;

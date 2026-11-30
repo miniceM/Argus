@@ -8,10 +8,18 @@ import java.util.Map;
 import org.springframework.stereotype.Component;
 
 /**
- * Langfuse 连接凭据的加解密（随 Launch 冻结）。
+ * Langfuse 连接凭据的加解密。
+ *
+ * <p>存两处，职责不同：
+ * <ul>
+ *   <li><b>Agent 级绑定</b>（`agents` 表）：一个 Agent 一个 Langfuse，注册时绑定、
+ *       之后每轮评测复用，不必重复填写；</li>
+ *   <li><b>Launch 级快照</b>（`experiment_launches` 表）：发起评测时把当时生效的凭据
+ *       再冻结一份，Agent 换绑后历史轮次仍能自证"证据落在哪个项目"。</li>
+ * </ul>
  *
  * <p>为什么由 B 存：A（Bridge）只接受请求头透传，后台任务（收口同步、托管评分采纳）
- * 没有 HTTP 请求可带，必须由 B 在创建 Launch 时把凭据加密存下来，后台解密后再透传。
+ * 没有 HTTP 请求可带，必须由 B 解密后再透传。
  *
  * <p>存的是 pk/sk + base_url；`base_url` / `project_id` 另存非密文列，用于拼深链。
  * 明文只在内存中出现，不落库、不进日志、不出响应。

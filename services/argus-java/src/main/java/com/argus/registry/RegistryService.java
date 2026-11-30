@@ -1,7 +1,10 @@
 package com.argus.registry;
 
+import com.argus.bridge.model.LangfuseCredentials;
 import com.argus.common.ApiException;
+import com.argus.credentials.CredentialCipher;
 import com.argus.credentials.CredentialService;
+import com.argus.credentials.LangfuseCredentialCodec;
 import com.argus.registry.model.AgentVersionView;
 import com.argus.registry.model.AgentView;
 import com.argus.registry.model.CreateAgentRequest;
@@ -37,20 +40,29 @@ public class RegistryService {
     private final AgentRepository agentRepository;
     private final AgentVersionRepository versionRepository;
     private final CredentialService credentialService;
+    private final LangfuseCredentialCodec credentialCodec;
     private final ObjectMapper mapper;
 
     public RegistryService(
             AgentRepository agentRepository,
             AgentVersionRepository versionRepository,
             CredentialService credentialService,
+            LangfuseCredentialCodec credentialCodec,
             ObjectMapper mapper) {
         this.agentRepository = agentRepository;
         this.versionRepository = versionRepository;
         this.credentialService = credentialService;
+        this.credentialCodec = credentialCodec;
         this.mapper = mapper;
     }
 
-    public AgentView createAgent(CreateAgentRequest request) {
+    /**
+     * 注册 Agent，可同时绑定 Langfuse。
+     *
+     * <p>绑定放在 Agent 上而不是每轮评测：Langfuse 项目是"这个 Agent 的证据落在哪里"，
+     * 属于 Agent 的固有属性，逐轮重复填写只会增加出错面。之后的评测直接复用这条绑定。
+     */
+    public AgentView createAgent(CreateAgentRequest request, LangfuseCredentials credentials) {
         String name = requireText(request.name(), "name", 200);
         String id = request.id() == null || request.id().isBlank() ? slug(name) : request.id().strip();
         if (!AGENT_ID.matcher(id).matches()) {
@@ -60,21 +72,62 @@ public class RegistryService {
         if (agentRepository.existsById(id)) {
             throw ApiException.conflict("AGENT_EXISTS", "Agent 已存在: " + id);
         }
+        Sealed sealed = sealIfPresent(credentials);
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         agentRepository.insert(new AgentRepository.AgentRow(
-                id, name, trimToNull(request.description()), STATUS_ACTIVE, now));
-        return new AgentView(id, name, trimToNull(request.description()), STATUS_ACTIVE, 0, now);
+                id,
+                name,
+                trimToNull(request.description()),
+                STATUS_ACTIVE,
+                now,
+                sealed.ciphertext(),
+                sealed.nonce(),
+                credentials == null ? null : credentials.baseUrl(),
+                credentials == null ? null : credentials.projectId()));
+        return agentView(agentRepository.findById(id).orElseThrow(), 0);
+    }
+
+    /**
+     * 绑定/换绑 Langfuse。
+     *
+     * <p>只影响"之后新发起的评测"：已冻结的 Launch 各自保存着当时的凭据快照，
+     * 换绑不会改写历史轮次的可追溯性。
+     */
+    public AgentView bindLangfuse(String agentId, LangfuseCredentials credentials) {
+        AgentRepository.AgentRow agent = agentRepository
+                .findById(agentId)
+                .orElseThrow(() -> ApiException.notFound("AGENT_NOT_FOUND", "Agent 不存在: " + agentId));
+        if (credentials == null) {
+            throw ApiException.badRequest(
+                    "LANGFUSE_CREDENTIAL_REQUIRED",
+                    "绑定 Langfuse 需要同时提供 base_url / public_key / secret_key");
+        }
+        Sealed sealed = sealIfPresent(credentials);
+        agentRepository.updateLangfuse(
+                agentId,
+                sealed.ciphertext(),
+                sealed.nonce(),
+                credentials.baseUrl(),
+                credentials.projectId());
+        return agentView(
+                agentRepository.findById(agentId).orElseThrow(),
+                versionRepository.countByAgent(agentId));
+    }
+
+    /** 解绑：之后该 Agent 无法发起新评测，历史 Launch 不受影响。 */
+    public AgentView unbindLangfuse(String agentId) {
+        if (!agentRepository.existsById(agentId)) {
+            throw ApiException.notFound("AGENT_NOT_FOUND", "Agent 不存在: " + agentId);
+        }
+        agentRepository.updateLangfuse(agentId, null, null, null, null);
+        return agentView(
+                agentRepository.findById(agentId).orElseThrow(),
+                versionRepository.countByAgent(agentId));
     }
 
     public List<AgentView> listAgents() {
         return agentRepository.findAll().stream()
-                .map(row -> new AgentView(
-                        row.id(),
-                        row.name(),
-                        row.description(),
-                        row.status(),
-                        versionRepository.countByAgent(row.id()),
-                        row.createdAt()))
+                .map(row -> agentView(row, versionRepository.countByAgent(row.id())))
                 .toList();
     }
 
@@ -82,13 +135,41 @@ public class RegistryService {
         AgentRepository.AgentRow row = agentRepository
                 .findById(id)
                 .orElseThrow(() -> ApiException.notFound("AGENT_NOT_FOUND", "Agent 不存在: " + id));
+        return agentView(row, versionRepository.countByAgent(row.id()));
+    }
+
+    private static AgentView agentView(AgentRepository.AgentRow row, int versionCount) {
         return new AgentView(
                 row.id(),
                 row.name(),
                 row.description(),
                 row.status(),
-                versionRepository.countByAgent(row.id()),
-                row.createdAt());
+                versionCount,
+                row.createdAt(),
+                row.langfuseBound(),
+                row.langfuseBaseUrl(),
+                row.langfuseProjectId());
+    }
+
+    /** 密文容器；未提供凭据时两项都是 null（表示"这次不绑定"）。 */
+    private record Sealed(String ciphertext, String nonce) {
+    }
+
+    /**
+     * 加密凭据。未配置 `ARGUS_CREDENTIAL_KEY` 时明确拒绝，
+     * 不允许退化成明文落库——那比"绑不上"危险得多。
+     */
+    private Sealed sealIfPresent(LangfuseCredentials credentials) {
+        if (credentials == null) {
+            return new Sealed(null, null);
+        }
+        if (!credentialCodec.available()) {
+            throw ApiException.conflict(
+                    "CREDENTIAL_KEY_UNAVAILABLE",
+                    "未配置 ARGUS_CREDENTIAL_KEY，无法加密保存 Langfuse 凭据");
+        }
+        CredentialCipher.Sealed sealed = credentialCodec.seal(credentials);
+        return new Sealed(sealed.ciphertext(), sealed.nonce());
     }
 
     public AgentVersionView createVersion(String agentId, CreateAgentVersionRequest request) {

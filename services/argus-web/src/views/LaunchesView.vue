@@ -41,11 +41,21 @@ const form = ref({
   selected: [] as string[],
 });
 
+/**
+ * 选中的 Agent 是否已绑定 Langfuse。
+ *
+ * Langfuse 绑定在 Agent 上（注册时绑定），评测直接复用；未绑定时后端会拒绝，
+ * 前端提前拦下来，省的填完表单才报错。
+ */
+const selectedAgent = computed(() => agents.value.find((item) => item.id === form.value.agentId) ?? null);
+const agentUnbound = computed(() => selectedAgent.value !== null && !selectedAgent.value.langfuse_bound);
+
 const canSubmit = computed(
   () =>
     form.value.agentId !== "" &&
     form.value.agentVersion !== "" &&
-    form.value.datasetName.trim() !== "",
+    form.value.datasetName.trim() !== "" &&
+    !agentUnbound.value,
 );
 
 async function bootstrap() {
@@ -439,7 +449,10 @@ onMounted(bootstrap);
           {{ saving ? "冻结中…" : "创建并冻结" }}
         </button>
       </div>
-      <p class="muted" style="margin: 0; flex: 1">
+      <p v-if="agentUnbound" class="muted" style="margin: 0; flex: 1; color: #b45309">
+        该 Agent 还没绑定 Langfuse，先去「Agent 与版本」里绑定后才能发起评测。
+      </p>
+      <p v-else class="muted" style="margin: 0; flex: 1">
         需要 Runner 身份可用（<code>ARGUS_BUILD_ID</code> 不能是 dev/latest）。
       </p>
     </div>

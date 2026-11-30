@@ -15,6 +15,7 @@ import type {
   EvaluatorCatalog,
   ExecutionStatus,
   JavaHealth,
+  LangfuseBinding,
   LaunchList,
   LaunchView,
   ObservationList,
@@ -94,8 +95,18 @@ export const api = {
   deleteCredential: (id: string) => request<void>("/api/v1/credentials/" + encode(id), { method: "DELETE" }),
 
   agents: () => request<AgentList>("/api/v1/agents"),
-  createAgent: (body: { id?: string; name: string; description?: string }) =>
-    json<AgentView>("/api/v1/agents", "POST", body),
+  createAgent: (body: {
+    id?: string;
+    name: string;
+    description?: string;
+    langfuse?: LangfuseBinding;
+  }) => json<AgentView>("/api/v1/agents", "POST", body),
+  /** 绑定或换绑 Agent 的 Langfuse：只影响之后新发起的评测 */
+  bindAgentLangfuse: (agentId: string, body: LangfuseBinding) =>
+    json<AgentView>("/api/v1/agents/" + encode(agentId) + "/langfuse", "PUT", body),
+  /** 解绑：之后无法发起新评测，历史轮次不受影响 */
+  unbindAgentLangfuse: (agentId: string) =>
+    json<AgentView>("/api/v1/agents/" + encode(agentId) + "/langfuse", "DELETE", {}),
   versions: (agentId: string) =>
     request<AgentVersionList>("/api/v1/agents/" + encode(agentId) + "/versions"),
   createVersion: (agentId: string, body: Record<string, unknown>) =>

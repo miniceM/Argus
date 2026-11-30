@@ -88,6 +88,19 @@ export interface AgentView {
   status: string;
   version_count: number;
   created_at: string;
+  /** 是否已绑定 Langfuse；未绑定的 Agent 不能发起评测 */
+  langfuse_bound: boolean;
+  /** 绑定的 Langfuse 地址（标识，非密钥） */
+  langfuse_base_url: string | null;
+  langfuse_project_id: string | null;
+}
+
+/** Agent 级 Langfuse 绑定载荷；密钥只在提交时出现，响应里永不回显。 */
+export interface LangfuseBinding {
+  base_url: string;
+  public_key: string;
+  secret_key: string;
+  project_id?: string;
 }
 
 export interface AgentList {

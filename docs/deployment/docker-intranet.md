@@ -163,7 +163,7 @@ docker compose up -d
 
 访问 `http://<内网主机>:50015`。
 
-> **Langfuse 凭据不在 env 里**：部署后到前端「连接与凭据」页填写，按每轮评测绑定。
+> **Langfuse 凭据不在 env 里**：绑定在 Agent 上——注册 Agent 时（或之后）在前端填，评测复用。
 > A 不再读任何 `LANGFUSE_*` 环境变量；后台同步由 B 从该轮 Launch 解密后透传。
 
 拓扑（宿主机端口）：
@@ -187,7 +187,7 @@ docker compose up -d
 | `ARGUS_BUILD_ID` | B | 是 | 运行身份；`dev`/`latest` 会被拒 |
 | `ARGUS_BRIDGE_BASE_URL` | B | 是 | compose 内为 `http://argus-bridge:8099` |
 | `ARGUS_LANGFUSE_SYNC_ENABLED` | B | 否 | 默认 true；关掉则需手动同步 |
-| Langfuse 凭据 | 前端 | 是 | 在「连接与凭据」页填；每轮 Launch 加密保存，**A 不读 env** |
+| Langfuse 凭据 | 前端 | 是 | 在「Agent 与版本」绑到 Agent；Launch 冻结快照，**A 不读 env** |
 | `ARGUS_JAVA_HOST/PORT` | Web | 否 | Nginx 反代目标，默认 `argus-java:8090` |
 
 `ARGUS_CREDENTIAL_KEY` 生成：
@@ -214,7 +214,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:50015/
 | 前端 502 | `argus-java` 未就绪或 `ARGUS_JAVA_HOST` 写错；先看 B 健康 |
 | B 启动即退出 | `ARGUS_CREDENTIAL_KEY` 格式非法；或 PG 未 healthy |
 | 冻结 Launch 报 `RUNNER_IDENTITY_UNAVAILABLE` | `ARGUS_BUILD_ID` 为空或 `dev/latest` |
-| 页面提示 `LANGFUSE_CREDENTIAL_REQUIRED` | 未在「连接与凭据」填凭据（A 已不读环境变量） |
+| 页面提示 `AGENT_LANGFUSE_NOT_BOUND` | 该 Agent 未绑定 Langfuse（A 不读环境变量，需在 Agent 上绑定） |
 | 页面提示 `CREDENTIAL_KEY_UNAVAILABLE` | B 的 `ARGUS_CREDENTIAL_KEY` 为空，无法加密保存凭据 |
 | 凭据页 503 | `ARGUS_CREDENTIAL_KEY` 为空 |
 | 页面刷新 404 | Nginx 未走 `try_files`（确认用的是 `nginx.conf.template`） |

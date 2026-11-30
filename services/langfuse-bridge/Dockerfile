@@ -3,7 +3,7 @@
 # 构建（构建上下文是 services/langfuse-bridge）：
 #   docker build -t argus/langfuse-bridge:0.1.0 services/langfuse-bridge
 #
-# 运行必须提供 LANGFUSE_BASE_URL / LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY（可用 env_file）。
+# 运行**不需要** Langfuse 凭据：由 B（Java）随每次请求透传 X-Langfuse-*。
 # 只监听容器内 8099；对外是否暴露由 compose/网关决定，建议只绑 127.0.0.1。
 
 FROM python:3.13-slim

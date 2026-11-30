@@ -112,7 +112,10 @@ public class ExecutionController {
     @GetMapping("/execution")
     public Map<String, Object> status(@PathVariable String launchId) {
         Map<String, Object> body = execution.status(launchId);
-        LangfuseLinkService.Links resolved = links.links();
+        // 深链用"本轮绑定的 Langfuse"，不再问 Bridge 全局配置。
+        LangfuseLinkService.Links resolved = links.linksFor(
+                body.get("langfuse_base_url") == null ? null : String.valueOf(body.get("langfuse_base_url")),
+                body.get("langfuse_project_id") == null ? null : String.valueOf(body.get("langfuse_project_id")));
         if (resolved == null) {
             return body;
         }

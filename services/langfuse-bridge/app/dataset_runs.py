@@ -22,7 +22,6 @@ import time
 from datetime import UTC
 from typing import Any
 
-from .config import Settings
 from .gateway import BridgeError
 from .item_scores import write_item_scores
 from .models import DatasetRunRequest, DatasetRunResponse
@@ -38,9 +37,9 @@ def _experiment_id(run_name: str) -> str:
     return hashlib.sha256(run_name.encode("utf-8")).hexdigest()[:16]
 
 
-def _project_id(client: Any, settings: Settings) -> str:
-    if settings.project_id:
-        return settings.project_id
+def _project_id(client: Any, credentials: Any) -> str:
+    if credentials.project_id:
+        return credentials.project_id
     projects = client.api.projects.get(request_options={"max_retries": 0})
     data = getattr(projects, "data", None) or []
     if not data:
@@ -48,9 +47,9 @@ def _project_id(client: Any, settings: Settings) -> str:
     return data[0].id
 
 
-def _server_major(client: Any, settings: Settings) -> int:
+def _server_major(client: Any, credentials: Any) -> int:
     """探测 Langfuse 主版本；失败时按 v4 处理（当前 Cloud 与内网都是 v4）。"""
-    key = (settings.base_url or "").rstrip("/")
+    key = (credentials.base_url or "").rstrip("/")
     if key in _VERSION_CACHE:
         return _VERSION_CACHE[key]
     major = 4
@@ -78,28 +77,27 @@ def _dataset_id(client: Any, dataset_name: str) -> str | None:
 
 
 def write_dataset_run(
-    settings: Settings, client: Any, request: DatasetRunRequest
+    credentials: Any, client: Any, request: DatasetRunRequest, timeout_seconds: float = 30.0
 ) -> DatasetRunResponse:
-    if not settings.configured:
-        raise BridgeError("BRIDGE_NOT_CONFIGURED", "未配置 Langfuse 连接信息", 503)
     if not request.items:
         raise BridgeError("EMPTY_DATASET_RUN", "数据集运行不包含任何条目", 400)
 
-    major = _server_major(client, settings)
+    major = _server_major(client, credentials)
     if major >= 4:
-        return _write_experiment(settings, client, request)
-    return _write_legacy_run(settings, client, request)
+        return _write_experiment(credentials, client, request, timeout_seconds)
+    return _write_legacy_run(credentials, client, request, timeout_seconds)
 
 
 def _write_experiment(
-    settings: Settings, client: Any, request: DatasetRunRequest
+    credentials: Any, client: Any, request: DatasetRunRequest, timeout_seconds: float
 ) -> DatasetRunResponse:
     """v4：只写 trace（带 experiment 属性），由 Langfuse 摄入时合成实验。"""
     dataset_id = _dataset_id(client, request.dataset_name)
     experiment_id = _experiment_id(request.run_name)
 
     emitted = emit_run_traces(
-        settings,
+        credentials,
+        timeout_seconds=timeout_seconds,
         run_name=request.run_name,
         environment=request.environment,
         items=request.items,
@@ -128,7 +126,7 @@ def _write_experiment(
         scores=scores_written,
     )
 
-    project_id = _project_id(client, settings)
+    project_id = _project_id(client, credentials)
     visible = _experiment_visible(client, experiment_id)
     logger.info(
         "已写入实验 %s（%s 条 trace，dataset=%s，可见=%s）",
@@ -294,7 +292,7 @@ def _experiment_visible(
 
 
 def _write_legacy_run(
-    settings: Settings, client: Any, request: DatasetRunRequest
+    credentials: Any, client: Any, request: DatasetRunRequest, timeout_seconds: float
 ) -> DatasetRunResponse:
     """v3：写 trace + dataset run item，再反查 run_id 拼详情页链接。"""
     dataset_id = _dataset_id(client, request.dataset_name)
@@ -302,7 +300,8 @@ def _write_legacy_run(
         raise BridgeError("DATASET_NOT_FOUND", "Langfuse 中找不到该数据集", 404)
 
     emitted = emit_run_traces(
-        settings,
+        credentials,
+        timeout_seconds=timeout_seconds,
         run_name=request.run_name,
         environment=request.environment,
         items=request.items,
@@ -390,7 +389,7 @@ def _write_legacy_run(
             )
         raise BridgeError("DATASET_RUN_NOT_VISIBLE", "运行已写入但暂不可见，请稍后重试", 502)
 
-    project_id = _project_id(client, settings)
+    project_id = _project_id(client, credentials)
     return DatasetRunResponse(
         accepted=failed == 0,
         sync_mode="DATASET_RUN",

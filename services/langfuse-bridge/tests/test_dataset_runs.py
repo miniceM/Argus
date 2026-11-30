@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import dataset_runs  # noqa: E402
-from app.config import Settings  # noqa: E402
+from app.credentials import RequestCredentials  # noqa: E402
 from app.gateway import BridgeError  # noqa: E402
 from app.models import DatasetRunItemInput, DatasetRunRequest, ItemScoreInput  # noqa: E402
 from app.run_traces import Emitted  # noqa: E402
@@ -23,13 +23,12 @@ class _NotFound(Exception):
     status_code = 404
 
 
-def _settings(configured: bool = True, project_id: str | None = "proj-1") -> Settings:
-    return Settings(
-        base_url="https://lf.example" if configured else None,
-        public_key="pk" if configured else None,
-        secret_key="sk" if configured else None,
+def _credentials(project_id: str | None = "proj-1") -> RequestCredentials:
+    return RequestCredentials(
+        base_url="https://lf.example",
+        public_key="pk",
+        secret_key="sk",
         project_id=project_id,
-        timeout_seconds=5,
     )
 
 
@@ -134,7 +133,7 @@ def _isolate(monkeypatch):
 
 
 def test_v3_returns_run_path_and_counts():
-    result = dataset_runs.write_dataset_run(_settings(), _FakeClient(), _request())
+    result = dataset_runs.write_dataset_run(_credentials(), _FakeClient(), _request())
 
     assert result.sync_mode == "DATASET_RUN"
     assert result.run_id == "run-1"
@@ -144,7 +143,7 @@ def test_v3_returns_run_path_and_counts():
 
 
 def test_v3_duplicate_item_is_skipped_not_failed():
-    result = dataset_runs.write_dataset_run(_settings(), _FakeClient(duplicate=True), _request())
+    result = dataset_runs.write_dataset_run(_credentials(), _FakeClient(duplicate=True), _request())
 
     assert result.items_skipped == 1
     assert result.items_failed == 0
@@ -152,7 +151,7 @@ def test_v3_duplicate_item_is_skipped_not_failed():
 
 def test_v3_run_not_visible_after_linking_is_502():
     with pytest.raises(BridgeError) as caught:
-        dataset_runs.write_dataset_run(_settings(), _FakeClient(run_exists=False), _request())
+        dataset_runs.write_dataset_run(_credentials(), _FakeClient(run_exists=False), _request())
     assert caught.value.code == "DATASET_RUN_NOT_VISIBLE"
 
 
@@ -162,7 +161,7 @@ def test_v3_run_not_visible_after_linking_is_502():
 def test_v4_builds_experiment_results_path():
     """内网 4.x：链接必须是 /experiments/results?c=<experiment id>，且不再调 v3 的 run item 接口。"""
     client = _FakeClient(version="4.68.0")
-    result = dataset_runs.write_dataset_run(_settings(), client, _request())
+    result = dataset_runs.write_dataset_run(_credentials(), client, _request())
 
     assert result.sync_mode == "EXPERIMENT"
     assert result.run_id == ""
@@ -178,18 +177,18 @@ def test_v4_builds_experiment_results_path():
 
 def test_v4_experiment_id_is_stable_across_resync():
     """同一次 Launch 重复同步必须落回同一个实验，否则重试会在 Langfuse 里堆重复实验。"""
-    first = dataset_runs.write_dataset_run(_settings(), _FakeClient(version="4.68.0"), _request())
-    second = dataset_runs.write_dataset_run(_settings(), _FakeClient(version="4.68.0"), _request())
+    first = dataset_runs.write_dataset_run(_credentials(), _FakeClient(version="4.68.0"), _request())
+    second = dataset_runs.write_dataset_run(_credentials(), _FakeClient(version="4.68.0"), _request())
 
     assert first.experiment_id == second.experiment_id
 
 
 def test_v4_different_runs_get_different_experiment_ids():
     a = dataset_runs.write_dataset_run(
-        _settings(), _FakeClient(version="4.68.0"), _request(run_name="argus-aaa")
+        _credentials(), _FakeClient(version="4.68.0"), _request(run_name="argus-aaa")
     )
     b = dataset_runs.write_dataset_run(
-        _settings(), _FakeClient(version="4.68.0"), _request(run_name="argus-bbb")
+        _credentials(), _FakeClient(version="4.68.0"), _request(run_name="argus-bbb")
     )
 
     assert a.experiment_id != b.experiment_id
@@ -198,7 +197,7 @@ def test_v4_different_runs_get_different_experiment_ids():
 def test_v4_missing_dataset_still_syncs():
     """数据集在 Langfuse 不存在时不阻断：实验仍按 id 归组，只是少了条目强关联。"""
     result = dataset_runs.write_dataset_run(
-        _settings(), _FakeClient(version="4.68.0", dataset_exists=False), _request()
+        _credentials(), _FakeClient(version="4.68.0", dataset_exists=False), _request()
     )
 
     assert result.sync_mode == "EXPERIMENT"
@@ -209,19 +208,13 @@ def test_v4_missing_dataset_still_syncs():
 def test_version_probe_failure_defaults_to_v4():
     """探测失败按 v4 处理（Cloud 与内网都是 v4，v3 才是少数）。"""
     result = dataset_runs.write_dataset_run(
-        _settings(), _FakeClient(health_fails=True), _request()
+        _credentials(), _FakeClient(health_fails=True), _request()
     )
 
     assert result.sync_mode == "EXPERIMENT"
 
 
 # ---------------- 公共校验 ----------------
-
-
-def test_not_configured_is_503():
-    with pytest.raises(BridgeError) as caught:
-        dataset_runs.write_dataset_run(_settings(configured=False), _FakeClient(), _request())
-    assert caught.value.status_code == 503
 
 
 def test_empty_items_rejected_by_schema():
@@ -235,7 +228,7 @@ def test_empty_items_rejected_by_schema():
 def test_v4_writes_item_scores_onto_root_observation():
     """没有分数，Langfuse 实验对比页只会显示 No scores selected —— 必须挂到条目根 observation 上。"""
     client = _FakeClient(version="4.68.0")
-    result = dataset_runs.write_dataset_run(_settings(), client, _request())
+    result = dataset_runs.write_dataset_run(_credentials(), client, _request())
 
     assert result.scores_written == 1
     score = client.scores_created[0]
@@ -250,8 +243,8 @@ def test_v4_score_id_is_stable_across_resync():
     """同一条分数重复同步必须落到同一个 id（upsert），否则对比页会出现重复列。"""
     first = _FakeClient(version="4.68.0")
     second = _FakeClient(version="4.68.0")
-    dataset_runs.write_dataset_run(_settings(), first, _request())
-    dataset_runs.write_dataset_run(_settings(), second, _request())
+    dataset_runs.write_dataset_run(_credentials(), first, _request())
+    dataset_runs.write_dataset_run(_credentials(), second, _request())
 
     assert first.scores_created[0]["id"] == second.scores_created[0]["id"]
 
@@ -262,7 +255,7 @@ def test_v4_item_without_scores_writes_nothing():
         DatasetRunItemInput(dataset_item_id="i-1", trace_id="a" * 32, name="i-1", output={"ok": True})
     ]
     client = _FakeClient(version="4.68.0")
-    result = dataset_runs.write_dataset_run(_settings(), client, _request(items=items))
+    result = dataset_runs.write_dataset_run(_credentials(), client, _request(items=items))
 
     assert result.scores_written == 0
     assert client.scores_created == []

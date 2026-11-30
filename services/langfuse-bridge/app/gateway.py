@@ -11,7 +11,6 @@ from typing import Any
 import httpx
 
 from .candidates import build_candidates
-from .config import Settings
 from .models import (
     CandidateList,
     ConnectionResponse,
@@ -81,33 +80,31 @@ class LangfuseGateway:
     避免在桥接层引入第二个 OTLP exporter。
     """
 
-    def __init__(self, settings: Settings, *, otlp_transport: Any | None = None):
-        self._settings = settings
+    def __init__(
+        self,
+        credentials: Any,
+        *,
+        timeout_seconds: float = 30.0,
+        otlp_transport: Any | None = None,
+    ):
+        # 凭据只在本请求的生命周期内存在；gateway 用完即 close，不跨请求复用。
+        self._credentials = credentials
+        self._timeout = timeout_seconds
         self._client: Any | None = None
         # 仅测试注入；生产为 None，使用 httpx 默认传输。
         self._otlp_transport = otlp_transport
 
-    @property
-    def configured(self) -> bool:
-        return self._settings.configured
-
     # ---- 生命周期 ----
 
     def _lf(self) -> Any:
-        if not self._settings.configured:
-            raise BridgeError(
-                "BRIDGE_NOT_CONFIGURED",
-                "未配置 LANGFUSE_BASE_URL / LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY",
-                503,
-            )
         if self._client is None:
             from langfuse import Langfuse
 
             self._client = Langfuse(
-                public_key=self._settings.public_key,
-                secret_key=self._settings.secret_key,
-                host=self._settings.base_url,
-                timeout=int(self._settings.timeout_seconds),
+                public_key=self._credentials.public_key,
+                secret_key=self._credentials.secret_key,
+                host=self._credentials.base_url,
+                timeout=int(self._timeout),
                 tracing_enabled=False,
             )
         return self._client
@@ -124,7 +121,7 @@ class LangfuseGateway:
         """把一次评测写成 Langfuse Dataset Run（含按给定 trace_id 生成 trace）。"""
         from .dataset_runs import write_dataset_run
 
-        return write_dataset_run(self._settings, self._lf(), request)
+        return write_dataset_run(self._credentials, self._lf(), request, self._timeout)
 
     # ---- 读取能力 ----
 
@@ -135,12 +132,12 @@ class LangfuseGateway:
         except Exception as exc:  # noqa: BLE001
             raise self._translate(exc, "LANGFUSE_UNAVAILABLE") from None
         ids = [str(project.id) for project in (projects.data or [])]
-        configured = self._settings.project_id
+        configured = self._credentials.project_id
         if configured:
             if configured not in ids:
                 raise BridgeError(
                     "LANGFUSE_PROJECT_MISMATCH",
-                    "配置的 LANGFUSE_PROJECT_ID 与当前凭据可访问的项目不一致",
+                    "请求头 X-Langfuse-Project-Id 与当前凭据可访问的项目不一致",
                     409,
                 )
             project_id = configured
@@ -148,14 +145,14 @@ class LangfuseGateway:
             if len(ids) != 1:
                 raise BridgeError(
                     "LANGFUSE_PROJECT_AMBIGUOUS",
-                    "凭据可访问多个项目且未配置 LANGFUSE_PROJECT_ID，无法确定目标项目",
+                    "凭据可访问多个项目且未提供 X-Langfuse-Project-Id，无法确定目标项目",
                     409,
                 )
             project_id = ids[0]
         return ConnectionResponse(
             verified=True,
             project_id=project_id,
-            base_url=self._settings.base_url,
+            base_url=self._credentials.base_url,
             checked_at=datetime.now(UTC).isoformat(),
         )
 
@@ -217,8 +214,8 @@ class LangfuseGateway:
         env = (environment or "").strip().lower()
         if not env:
             raise BridgeError("INVALID_ENVIRONMENT", "environment 不能为空", 400)
-        credential_fp = hashlib.sha256((self._settings.public_key or "").encode()).hexdigest()[:12]
-        cache_key = (self._settings.base_url, self._settings.project_id, env, credential_fp)
+        credential_fp = hashlib.sha256((self._credentials.public_key or "").encode()).hexdigest()[:12]
+        cache_key = (self._credentials.base_url, self._credentials.project_id, env, credential_fp)
         cached = _CANDIDATES_CACHE.get(cache_key)
         now = time.monotonic()
         if cached is not None and (now - cached[0]) < CANDIDATES_CACHE_TTL_SECONDS:
@@ -252,15 +249,15 @@ class LangfuseGateway:
 
         只做鉴权与状态映射，不解析、不重写、不记录载荷内容。
         """
-        if not self._settings.configured:
-            raise BridgeError("BRIDGE_NOT_CONFIGURED", "未配置 Langfuse 连接信息", 503)
         if not payload:
             raise BridgeError("EMPTY_OTLP_PAYLOAD", "OTLP 载荷为空", 400)
         if len(payload) > MAX_OTLP_PAYLOAD_BYTES:
             raise BridgeError("OTLP_PAYLOAD_TOO_LARGE", "OTLP 载荷超过 8 MiB 上限", 413)
 
-        base_url = (self._settings.base_url or "").rstrip("/")
-        auth = base64.b64encode(f"{self._settings.public_key}:{self._settings.secret_key}".encode()).decode("ascii")
+        base_url = (self._credentials.base_url or "").rstrip("/")
+        auth = base64.b64encode(
+            f"{self._credentials.public_key}:{self._credentials.secret_key}".encode()
+        ).decode("ascii")
         headers = {
             "content-type": "application/x-protobuf",
             "authorization": f"Basic {auth}",
@@ -269,7 +266,7 @@ class LangfuseGateway:
         try:
             with httpx.Client(
                 transport=self._otlp_transport,
-                timeout=self._settings.timeout_seconds,
+                timeout=self._timeout,
                 follow_redirects=False,
             ) as http:
                 response = http.post(f"{base_url}{OTEL_ENDPOINT_PATH}", content=payload, headers=headers)
@@ -279,7 +276,7 @@ class LangfuseGateway:
         if response.status_code in (200, 201, 202, 204):
             return response.status_code
         if response.status_code in (401, 403):
-            raise BridgeError("LANGFUSE_AUTH_FAILED", "Langfuse 认证失败，请检查服务端凭据", 502)
+            raise BridgeError("LANGFUSE_AUTH_FAILED", "Langfuse 认证失败，请检查请求携带的凭据", 502)
         if response.status_code == 429:
             raise BridgeError("LANGFUSE_RATE_LIMITED", "Langfuse 限流，请稍后重试", 503)
         if response.status_code >= 500:

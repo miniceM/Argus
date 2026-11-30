@@ -8,7 +8,9 @@ from pydantic import BaseModel, Field
 class HealthResponse(BaseModel):
     status: str
     bridge_version: str
+    # 兼容旧客户端：Bridge 本身已不再持有凭据，"配置"与否改由请求决定。
     configured: bool
+    credential_mode: str = "per_request"
 
 
 class ConnectionResponse(BaseModel):

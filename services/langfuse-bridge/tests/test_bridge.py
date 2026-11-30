@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.config import Settings  # noqa: E402
+from app.credentials import RequestCredentials  # noqa: E402
 from app.gateway import LangfuseGateway, clear_candidates_cache  # noqa: E402
 from app.main import app, get_gateway  # noqa: E402
 
@@ -71,13 +71,12 @@ class _UpstreamHttpError(Exception):
         self.status_code = status_code
 
 
-def _settings(project_id: str | None = None) -> Settings:
-    return Settings(
+def _credentials(project_id: str | None = None) -> RequestCredentials:
+    return RequestCredentials(
         base_url="https://langfuse.example",
         public_key="pk-lf-test",
         secret_key="sk-lf-test",
         project_id=project_id,
-        timeout_seconds=5,
     )
 
 
@@ -94,24 +93,24 @@ def _clear_overrides():
     clear_candidates_cache()
 
 
-def test_healthz_reports_configuration_state():
-    unconfigured = LangfuseGateway(Settings(None, None, None, None, 5))
-    with _client(unconfigured) as client:
+def test_healthz_does_not_require_credentials():
+    # 存活探针不能依赖凭据；凭据是否有效由各业务端点自己报错。
+    with TestClient(app) as client:
         body = client.get("/healthz").json()
     assert body["status"] == "ok"
-    assert body["configured"] is False
+    assert body["configured"] is True
+    assert body["credential_mode"] == "per_request"
 
 
-def test_connection_fails_closed_without_credentials():
-    gateway = LangfuseGateway(Settings(None, None, None, None, 5))
-    with _client(gateway) as client:
+def test_connection_requires_credentials():
+    with TestClient(app) as client:
         response = client.get("/api/v1/connection")
-    assert response.status_code == 503
-    assert response.json()["error"]["code"] == "BRIDGE_NOT_CONFIGURED"
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "LANGFUSE_CREDENTIAL_REQUIRED"
 
 
 def test_connection_detects_project_mismatch():
-    gateway = LangfuseGateway(_settings(project_id="p-expected"))
+    gateway = LangfuseGateway(_credentials(project_id="p-expected"))
     gateway._client = _FakeLangfuse(_FakeApi(projects=["p-other"]))
     with _client(gateway) as client:
         response = client.get("/api/v1/connection")
@@ -120,7 +119,7 @@ def test_connection_detects_project_mismatch():
 
 
 def test_connection_verifies_single_project():
-    gateway = LangfuseGateway(_settings())
+    gateway = LangfuseGateway(_credentials())
     gateway._client = _FakeLangfuse(_FakeApi(projects=["p-1"]))
     with _client(gateway) as client:
         body = client.get("/api/v1/connection").json()
@@ -133,7 +132,7 @@ def test_dataset_snapshot_is_sorted_and_digest_is_stable():
         _Obj(id="b", input={"q": 2}, expected_output={"a": 2}, metadata=None),
         _Obj(id="a", input={"q": 1}, expected_output={"a": 1}, metadata={"k": "v"}),
     ]
-    gateway = LangfuseGateway(_settings())
+    gateway = LangfuseGateway(_credentials())
     gateway._client = _FakeLangfuse(_FakeApi(), dataset=_Obj(id="ds-1", items=items))
     with _client(gateway) as client:
         first = client.get("/api/v1/datasets/demo").json()
@@ -141,7 +140,7 @@ def test_dataset_snapshot_is_sorted_and_digest_is_stable():
     assert first["items_count"] == 2
     assert first["snapshot_digest"].startswith("")
 
-    reversed_gateway = LangfuseGateway(_settings())
+    reversed_gateway = LangfuseGateway(_credentials())
     reversed_gateway._client = _FakeLangfuse(_FakeApi(), dataset=_Obj(id="ds-1", items=list(reversed(items))))
     with _client(reversed_gateway) as client:
         second = client.get("/api/v1/datasets/demo").json()
@@ -149,7 +148,7 @@ def test_dataset_snapshot_is_sorted_and_digest_is_stable():
 
 
 def test_dataset_rejects_non_utc_version():
-    gateway = LangfuseGateway(_settings())
+    gateway = LangfuseGateway(_credentials())
     gateway._client = _FakeLangfuse(_FakeApi(), dataset=_Obj(id="ds", items=[]))
     with _client(gateway) as client:
         response = client.get("/api/v1/datasets/demo", params={"version": "2026-11-01T00:00:00+08:00"})
@@ -158,7 +157,7 @@ def test_dataset_rejects_non_utc_version():
 
 
 def test_dataset_not_found_maps_to_404():
-    gateway = LangfuseGateway(_settings())
+    gateway = LangfuseGateway(_credentials())
     gateway._client = _FakeLangfuse(_FakeApi(), dataset_error=_UpstreamHttpError(404))
     with _client(gateway) as client:
         response = client.get("/api/v1/datasets/missing")
@@ -177,7 +176,7 @@ def test_scores_are_normalized_with_provenance():
         metadata={"evaluation_rule_id": "rule-1", "evaluator_id": "eval-1", "evaluator_version_id": "v3"},
         subject=_Obj(kind="observation", id="obs-1", trace_id="trace-1"),
     )
-    gateway = LangfuseGateway(_settings())
+    gateway = LangfuseGateway(_credentials())
     gateway._client = _FakeLangfuse(_FakeApi(scores=[row]))
     with _client(gateway) as client:
         body = client.get("/api/v1/scores", params={"trace_id": "trace-1", "source": "EVAL"}).json()
@@ -190,7 +189,7 @@ def test_scores_are_normalized_with_provenance():
 
 
 
-    gateway = LangfuseGateway(_settings())
+    gateway = LangfuseGateway(_credentials())
     gateway._client = _FakeLangfuse(_FakeApi(error=_UpstreamHttpError(401)))
     with _client(gateway) as client:
         response = client.get("/api/v1/scores", params={"trace_id": "t"})
@@ -236,7 +235,7 @@ def test_candidates_endpoint_reports_verified_and_unverified():
             metadata={"evaluation_rule_id": "rule-1", "evaluator_id": "eval-1"},
         )
     ]
-    gateway = LangfuseGateway(_settings())
+    gateway = LangfuseGateway(_credentials())
     gateway._client = _FakeLangfuse(_FakeApi(rules=[_managed_rule()], evaluators=evaluators, scores=scores))
     with _client(gateway) as client:
         body = client.get("/api/v1/managed-score-candidates", params={"environment": "poc"}).json()
@@ -248,7 +247,7 @@ def test_candidates_endpoint_reports_verified_and_unverified():
 
 
 def test_candidates_endpoint_requires_environment():
-    gateway = LangfuseGateway(_settings())
+    gateway = LangfuseGateway(_credentials())
     gateway._client = _FakeLangfuse(_FakeApi())
     with _client(gateway) as client:
         response = client.get("/api/v1/managed-score-candidates", params={"environment": "  "})
@@ -270,7 +269,7 @@ def test_observations_endpoint_hides_payloads():
         input={"secret": "should-not-leak"},
         output={"answer": "should-not-leak"},
     )
-    gateway = LangfuseGateway(_settings())
+    gateway = LangfuseGateway(_credentials())
     gateway._client = _FakeLangfuse(_FakeApi(observations=[item]))
     with _client(gateway) as client:
         response = client.get("/api/v1/observations", params={"trace_id": "trace-1"})
@@ -281,7 +280,7 @@ def test_observations_endpoint_hides_payloads():
 
 
 def test_upstream_auth_failure_is_mapped_without_leaking_details():
-    gateway = LangfuseGateway(_settings())
+    gateway = LangfuseGateway(_credentials())
     gateway._client = _FakeLangfuse(_FakeApi(error=_UpstreamHttpError(401)))
     with _client(gateway) as client:
         response = client.get("/api/v1/scores", params={"trace_id": "t"})

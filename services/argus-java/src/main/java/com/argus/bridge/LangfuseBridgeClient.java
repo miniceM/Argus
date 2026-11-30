@@ -119,10 +119,27 @@ public class LangfuseBridgeClient {
      * （`items_linked/skipped/failed`），Java 侧不需要再定义一套同名模型。
      */
     public DatasetRunSync syncDatasetRun(java.util.Map<String, Object> body) {
-        return rest.post()
+        return syncDatasetRun(body, null);
+    }
+
+    /**
+     * 带凭据同步：Bridge 不再读环境变量，凭据必须随请求透传。
+     *
+     * <p>`credentials` 为 null 只在"旧调用方/测试"里出现，Bridge 会明确 400。
+     */
+    public DatasetRunSync syncDatasetRun(java.util.Map<String, Object> body, LangfuseCredentials credentials) {
+        RestClient.RequestBodySpec spec = rest.post()
                 .uri("/api/v1/dataset-runs")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
+                .contentType(MediaType.APPLICATION_JSON);
+        if (credentials != null) {
+            spec = spec.header("X-Langfuse-Base-Url", credentials.baseUrl())
+                    .header("X-Langfuse-Public-Key", credentials.publicKey())
+                    .header("X-Langfuse-Secret-Key", credentials.secretKey());
+            if (credentials.projectId() != null && !credentials.projectId().isBlank()) {
+                spec = spec.header("X-Langfuse-Project-Id", credentials.projectId());
+            }
+        }
+        return spec.body(body)
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, (request, response) -> {
                     throw translate(response);

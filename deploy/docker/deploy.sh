@@ -3,7 +3,7 @@
 # Argus 内网 Docker 部署脚本（幂等）
 #
 # 用法：
-#   ./deploy.sh install [--images <images.tar.gz>] [--port 8080] [--tag 0.1.0]
+#   ./deploy.sh install [--images <images.tar.gz>] [--port 50015] [--tag 0.1.0]
 #   ./deploy.sh start | stop | restart | status
 #   ./deploy.sh verify
 #   ./deploy.sh upgrade <tag> [--images <images.tar.gz>]
@@ -21,9 +21,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.intranet.yml"
 ENV_FILE="$SCRIPT_DIR/.env"
-BRIDGE_ENV="$SCRIPT_DIR/argus-bridge.env"
 ENV_EXAMPLE="$SCRIPT_DIR/.env.example"
-BRIDGE_ENV_EXAMPLE="$SCRIPT_DIR/argus-bridge.env.example"
 PREFIX="[argus-deploy]"
 
 log()  { printf '%s %s\n' "$PREFIX" "$*"; }
@@ -99,33 +97,6 @@ ensure_env() {
   esac
 }
 
-ensure_bridge_env() {
-  if [[ ! -f "$BRIDGE_ENV" ]]; then
-    if [[ -n "${LANGFUSE_BASE_URL:-}" && -n "${LANGFUSE_PUBLIC_KEY:-}" && -n "${LANGFUSE_SECRET_KEY:-}" ]]; then
-      {
-        printf 'LANGFUSE_BASE_URL=%s\n' "$LANGFUSE_BASE_URL"
-        printf 'LANGFUSE_PUBLIC_KEY=%s\n' "$LANGFUSE_PUBLIC_KEY"
-        printf 'LANGFUSE_SECRET_KEY=%s\n' "$LANGFUSE_SECRET_KEY"
-        printf 'LANGFUSE_PROJECT_ID=%s\n' "${LANGFUSE_PROJECT_ID:-}"
-      } > "$BRIDGE_ENV"
-      chmod 600 "$BRIDGE_ENV"
-      log "已从环境变量生成 argus-bridge.env"
-    else
-      cp "$BRIDGE_ENV_EXAMPLE" "$BRIDGE_ENV"
-      chmod 600 "$BRIDGE_ENV"
-      die "已生成 argus-bridge.env，请填写 LANGFUSE_BASE_URL/PUBLIC_KEY/SECRET_KEY 后重跑"
-    fi
-  fi
-
-  local k v
-  for k in LANGFUSE_BASE_URL LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY; do
-    v="$(grep -E "^${k}=" "$BRIDGE_ENV" 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
-    if [[ -z "$v" || "$v" == *"xxx"* ]]; then
-      die "argus-bridge.env 中 $k 未填写（当前: '${v}'）"
-    fi
-  done
-}
-
 load_images() {
   local tar="${1:-}"
   [[ -n "$tar" ]] || return 0
@@ -183,12 +154,12 @@ wait_http() {
 verify() {
   local web_port failures=0
   web_port="$(env_get ARGUS_WEB_PORT)"
-  web_port="${web_port:-8080}"
+  web_port="${web_port:-50015}"
 
   log "开始验收（首次启动 Java 需要建表，可能要 1-2 分钟）"
-  wait_http "http://127.0.0.1:8099/healthz" 120 "A Bridge /healthz" || failures=$((failures+1))
-  wait_http "http://127.0.0.1:8090/api/v1/bridge/health" 180 "B Java /api/v1/bridge/health" || failures=$((failures+1))
-  wait_http "http://127.0.0.1:8090/api/v1/experiment-launches" 60 "B 业务：Launch 列表" || failures=$((failures+1))
+  wait_http "http://127.0.0.1:50017/healthz" 120 "A Bridge /healthz" || failures=$((failures+1))
+  wait_http "http://127.0.0.1:50016/api/v1/bridge/health" 180 "B Java /api/v1/bridge/health" || failures=$((failures+1))
+  wait_http "http://127.0.0.1:50016/api/v1/experiment-launches" 60 "B 业务：Launch 列表" || failures=$((failures+1))
   wait_http "http://127.0.0.1:${web_port}/" 60 "前端首页 :${web_port}" || failures=$((failures+1))
 
   # 前端 → B 的反代（最容易配错的一环）
@@ -205,15 +176,14 @@ verify() {
 
 print_summary() {
   local web_port build_id
-  web_port="$(env_get ARGUS_WEB_PORT)"; web_port="${web_port:-8080}"
+  web_port="$(env_get ARGUS_WEB_PORT)"; web_port="${web_port:-50015}"
   build_id="$(env_get ARGUS_BUILD_ID)"
   cat <<EOF
 
 $(printf '%s' "$PREFIX") 部署完成
   访问入口   http://<本机内网IP>:${web_port}
-  A/B 端口   127.0.0.1:8099 / 127.0.0.1:8090（仅本机，不对外）
+  A/B 端口   127.0.0.1:50017 / 127.0.0.1:50016（仅本机，不对外）
   配置文件   $ENV_FILE
-             $BRIDGE_ENV
   运行身份   ARGUS_BUILD_ID=${build_id}
 
 常用命令（在本目录）：
@@ -232,7 +202,6 @@ cmd_install() {
   fi
   load_images "$IMAGES_TAR"
   ensure_env
-  ensure_bridge_env
   apply_tag "$TAG"
   check_images
   log "启动服务"
@@ -258,9 +227,9 @@ cmd_status() {
   compose ps
   echo
   log "健康探测："
-  http_ok "http://127.0.0.1:8099/healthz" && log "OK   A Bridge" || warn "FAIL A Bridge"
-  http_ok "http://127.0.0.1:8090/api/v1/bridge/health" && log "OK   B Java" || warn "FAIL B Java"
-  local web_port; web_port="$(env_get ARGUS_WEB_PORT)"; web_port="${web_port:-8080}"
+  http_ok "http://127.0.0.1:50017/healthz" && log "OK   A Bridge" || warn "FAIL A Bridge"
+  http_ok "http://127.0.0.1:50016/api/v1/bridge/health" && log "OK   B Java" || warn "FAIL B Java"
+  local web_port; web_port="$(env_get ARGUS_WEB_PORT)"; web_port="${web_port:-50015}"
   http_ok "http://127.0.0.1:${web_port}/" && log "OK   前端" || warn "FAIL 前端"
 }
 

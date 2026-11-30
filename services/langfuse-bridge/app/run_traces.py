@@ -26,8 +26,6 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 
-from .config import Settings
-
 OTEL_TRACES_PATH = "/api/public/otel/v1/traces"
 INGESTION_VERSION = "4"
 
@@ -59,8 +57,9 @@ class Emitted:
 
 
 def emit_run_traces(
-    settings: Settings,
+    credentials: Any,
     *,
+    timeout_seconds: float,
     run_name: str,
     environment: str | None,
     items: list[Any],
@@ -76,18 +75,18 @@ def emit_run_traces(
     - `langfuse.experiment.item.root_observation_id`：**必须是根 span 自己的 spanId**，
       否则 Langfuse 找不到该实验条目的"任务根"，条目会在结果页里缺数据。
 
-    返回值是实际写出的 span 数。调用方负责保证 settings 已配置。
+    返回值是实际写出的 span 数。凭据由调用方按请求提供（Bridge 不保存）。
     """
     import base64
 
-    auth = base64.b64encode(f"{settings.public_key}:{settings.secret_key}".encode()).decode("ascii")
+    auth = base64.b64encode(f"{credentials.public_key}:{credentials.secret_key}".encode()).decode("ascii")
     exporter = OTLPSpanExporter(
-        endpoint=(settings.base_url or "").rstrip("/") + OTEL_TRACES_PATH,
+        endpoint=(credentials.base_url or "").rstrip("/") + OTEL_TRACES_PATH,
         headers={
             "authorization": f"Basic {auth}",
             "x-langfuse-ingestion-version": INGESTION_VERSION,
         },
-        timeout=int(settings.timeout_seconds),
+        timeout=int(timeout_seconds),
     )
     provider = TracerProvider(resource=Resource.create({"service.name": "argus-java-runner"}))
     provider.add_span_processor(BatchSpanProcessor(exporter))

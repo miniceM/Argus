@@ -59,8 +59,8 @@ onMounted(loadHealth);
       Bridge：
       <template v-if="bridgeHealth">
         <span class="badge ok">{{ bridgeHealth.bridge_version }}</span>
-        <span v-if="bridgeHealth.configured" class="badge ok">环境凭据已配置</span>
-        <span v-else class="badge warn">环境凭据未配置（需在本页填写）</span>
+        <!-- A 不再保存连接信息：凭据由本页填写、随每次请求透传 -->
+        <span class="badge ok">凭据按请求透传</span>
       </template>
       <span v-else class="badge muted">检测中…</span>
     </p>

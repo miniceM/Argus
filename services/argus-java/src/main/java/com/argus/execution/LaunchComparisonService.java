@@ -272,7 +272,7 @@ public class LaunchComparisonService {
             String syncMode = status.get("langfuse_sync_mode") == null
                     ? null
                     : String.valueOf(status.get("langfuse_sync_mode"));
-            LangfuseLinkService.Links resolved = links.links();
+            LangfuseLinkService.Links resolved = links.linksFor(row.langfuseBaseUrl(), row.langfuseProjectId());
             if (resolved == null) {
                 block.put("experiment_url", null);
                 block.put("experiment_sync", syncMode == null ? "NOT_SYNCED" : syncMode);
@@ -357,7 +357,8 @@ public class LaunchComparisonService {
         }
         // 去 Langfuse 多选对比的入口：深链只能带一对（baseline + candidate），
         // 三方以上要在那边的实验列表里勾选，给它一个直达链接省一次找路。
-        LangfuseLinkService.Links resolved = links.links();
+        LangfuseLinkService.Links resolved =
+                links.linksFor(rows.get(0).langfuseBaseUrl(), rows.get(0).langfuseProjectId());
         result.put("langfuse_project_url", resolved == null ? null : resolved.projectUrl());
         result.put("launches", launchBlocks);
         result.put("items", itemRows);

@@ -1,5 +1,7 @@
 package com.argus.execution;
 
+import com.argus.support.LangfuseHeaders;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -100,7 +102,7 @@ class ManagedScoreTest {
     void adoptsManagedScoreWhenRuleMatches() throws Exception {
         String launchId = createLaunch();
         seedSucceededItem(launchId);
-        given(bridge.scores(eq(TRACE), isNull(), eq(SCORE_NAME), eq("EVAL"), eq(50)))
+        given(bridge.scores(eq(TRACE), isNull(), eq(SCORE_NAME), eq("EVAL"), eq(50), any()))
                 .willReturn(new ScoreList(1, List.of(score(1.0, RULE_ID))));
 
         scoring.finalizeLaunch(launchId, manifestOf(launchId));
@@ -114,7 +116,7 @@ class ManagedScoreTest {
     void skipsWhenRuleMismatch() throws Exception {
         String launchId = createLaunch();
         seedSucceededItem(launchId);
-        given(bridge.scores(eq(TRACE), isNull(), eq(SCORE_NAME), eq("EVAL"), eq(50)))
+        given(bridge.scores(eq(TRACE), isNull(), eq(SCORE_NAME), eq("EVAL"), eq(50), any()))
                 .willReturn(new ScoreList(1, List.of(score(1.0, "other-rule"))));
 
         scoring.finalizeLaunch(launchId, manifestOf(launchId));
@@ -128,7 +130,7 @@ class ManagedScoreTest {
     void skipsWhenTypeMismatch() throws Exception {
         String launchId = createLaunch();
         seedSucceededItem(launchId);
-        given(bridge.scores(eq(TRACE), isNull(), eq(SCORE_NAME), eq("EVAL"), eq(50)))
+        given(bridge.scores(eq(TRACE), isNull(), eq(SCORE_NAME), eq("EVAL"), eq(50), any()))
                 .willReturn(new ScoreList(1, List.of(score("not-a-number", RULE_ID))));
 
         scoring.finalizeLaunch(launchId, manifestOf(launchId));
@@ -165,7 +167,7 @@ class ManagedScoreTest {
         body.put("quality_policy", Map.of("rules", List.of(Map.of(
                 "evaluator_id", EVALUATOR_ID, "operator", ">=", "threshold", 0.5))));
 
-        String response = mockMvc.perform(post("/api/v1/experiment-launches")
+        String response = mockMvc.perform(LangfuseHeaders.apply(post("/api/v1/experiment-launches"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(body)))
                 .andExpect(status().isCreated())

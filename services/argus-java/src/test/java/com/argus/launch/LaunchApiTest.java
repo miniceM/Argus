@@ -1,5 +1,7 @@
 package com.argus.launch;
 
+import com.argus.support.LangfuseHeaders;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -88,7 +90,7 @@ class LaunchApiTest {
     @Test
     @DisplayName("冻结产出完整四维 Manifest 与三维契约摘要")
     void freezesManifest() throws Exception {
-        String body = mockMvc.perform(post("/api/v1/experiment-launches")
+        String body = mockMvc.perform(LangfuseHeaders.apply(post("/api/v1/experiment-launches"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(launchBody("idem-1"))))
                 .andExpect(status().isCreated())
@@ -126,11 +128,11 @@ class LaunchApiTest {
     @Test
     @DisplayName("同一 idempotency_key 重试返回同一个 Launch")
     void replaysByIdempotencyKey() throws Exception {
-        String first = mockMvc.perform(post("/api/v1/experiment-launches")
+        String first = mockMvc.perform(LangfuseHeaders.apply(post("/api/v1/experiment-launches"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(launchBody("same-key"))))
                 .andReturn().getResponse().getContentAsString();
-        String second = mockMvc.perform(post("/api/v1/experiment-launches")
+        String second = mockMvc.perform(LangfuseHeaders.apply(post("/api/v1/experiment-launches"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(launchBody("same-key"))))
                 .andReturn().getResponse().getContentAsString();
@@ -147,7 +149,7 @@ class LaunchApiTest {
         Map<String, Object> body = launchBody("idem-2");
         body.put("environment", "production");
 
-        mockMvc.perform(post("/api/v1/experiment-launches")
+        mockMvc.perform(LangfuseHeaders.apply(post("/api/v1/experiment-launches"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(body)))
                 .andExpect(status().isBadRequest())
@@ -160,7 +162,7 @@ class LaunchApiTest {
         Map<String, Object> body = launchBody("idem-3");
         body.put("evaluator_ids", List.of("not_a_metric"));
 
-        mockMvc.perform(post("/api/v1/experiment-launches")
+        mockMvc.perform(LangfuseHeaders.apply(post("/api/v1/experiment-launches"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(body)))
                 .andExpect(status().isBadRequest())
@@ -170,7 +172,7 @@ class LaunchApiTest {
     @Test
     @DisplayName("自定义策略可收紧阈值，且只影响 policy digest")
     void customPolicyOnlyChangesPolicyDigest() throws Exception {
-        String baseline = mockMvc.perform(post("/api/v1/experiment-launches")
+        String baseline = mockMvc.perform(LangfuseHeaders.apply(post("/api/v1/experiment-launches"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(launchBody("idem-4"))))
                 .andReturn().getResponse().getContentAsString();
@@ -185,7 +187,7 @@ class LaunchApiTest {
                         "threshold", 0.95,
                         "required", true))));
 
-        String tightened = mockMvc.perform(post("/api/v1/experiment-launches")
+        String tightened = mockMvc.perform(LangfuseHeaders.apply(post("/api/v1/experiment-launches"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(body)))
                 .andReturn().getResponse().getContentAsString();

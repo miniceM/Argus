@@ -3,7 +3,9 @@ package com.argus.execution;
 import com.argus.bridge.LangfuseBridgeClient;
 import com.argus.bridge.LangfuseLinkService;
 import com.argus.bridge.model.DatasetRunSync;
+import com.argus.bridge.model.LangfuseCredentials;
 import com.argus.common.ApiException;
+import com.argus.credentials.LangfuseCredentialCodec;
 import com.argus.launch.LaunchRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,6 +40,7 @@ public class LangfuseSyncService {
     private final LangfuseBridgeClient bridge;
     private final LangfuseLinkService links;
     private final BaselineService baselines;
+    private final LangfuseCredentialCodec credentialCodec;
     private final ObjectMapper mapper;
     private final boolean enabled;
 
@@ -47,6 +50,7 @@ public class LangfuseSyncService {
             LangfuseBridgeClient bridge,
             LangfuseLinkService links,
             BaselineService baselines,
+            LangfuseCredentialCodec credentialCodec,
             ObjectMapper mapper,
             @Value("${argus.langfuse.sync-enabled:true}") boolean enabled) {
         this.launches = launches;
@@ -54,6 +58,7 @@ public class LangfuseSyncService {
         this.bridge = bridge;
         this.links = links;
         this.baselines = baselines;
+        this.credentialCodec = credentialCodec;
         this.mapper = mapper;
         this.enabled = enabled;
     }
@@ -72,6 +77,18 @@ public class LangfuseSyncService {
                 () -> ApiException.notFound("LAUNCH_NOT_FOUND", "Launch 不存在: " + launchId));
         if (!enabled && !force) {
             throw ApiException.conflict("LANGFUSE_SYNC_DISABLED", "Langfuse 同步已关闭（ARGUS_LANGFUSE_SYNC_ENABLED=false）");
+        }
+        // 本轮绑定的 Langfuse 凭据（A 不再读环境变量，必须由 B 解密后透传）。
+        LangfuseCredentials credentials = credentialCodec.open(
+                launch.langfuseCiphertext(), launch.langfuseNonce());
+        if (credentials == null) {
+            // 没有绑定就"无需同步"：不报错、不写任何远端，保持本地结论可用。
+            Map<String, Object> skipped = new LinkedHashMap<>();
+            skipped.put("launch_id", launchId);
+            skipped.put("sync_mode", "NOT_BOUND");
+            skipped.put("skipped", true);
+            skipped.put("reason", "该轮没有绑定 Langfuse，无需同步");
+            return skipped;
         }
         if (!force) {
             var existing = launches.langfuseRun(launchId);
@@ -112,7 +129,7 @@ public class LangfuseSyncService {
 
         DatasetRunSync result;
         try {
-            result = bridge.syncDatasetRun(payload);
+            result = bridge.syncDatasetRun(payload, credentials);
         } catch (RuntimeException e) {
             log.warn("Langfuse 同步失败 launch={}: {}", launchId, e.getMessage());
             throw new ApiException(502, "LANGFUSE_SYNC_FAILED", "同步到 Langfuse 失败: " + e.getMessage());
@@ -259,7 +276,7 @@ public class LangfuseSyncService {
         body.put("run_id", runId);
         body.put("run_path", runPath);
         body.put("experiment_id", experimentId);
-        LangfuseLinkService.Links resolved = links.links();
+        LangfuseLinkService.Links resolved = links.linksFor(launch.langfuseBaseUrl(), launch.langfuseProjectId());
         if (resolved == null) {
             body.put("experiment_url", null);
             body.put("baseline_experiment_id", null);

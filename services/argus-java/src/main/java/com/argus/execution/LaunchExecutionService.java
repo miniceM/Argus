@@ -266,6 +266,10 @@ public class LaunchExecutionService {
         result.put("dataset_id", launch.datasetId());
         result.put("snapshot_digest", launch.snapshotDigest());
         result.put("environment", launch.environment());
+        // 本轮绑定的 Langfuse（非密文标识）：前端据此拼深链，不再依赖 A 的全局配置。
+        result.put("langfuse_base_url", launch.langfuseBaseUrl());
+        result.put("langfuse_project_id", launch.langfuseProjectId());
+        result.put("langfuse_bound", launch.langfuseCiphertext() != null);
         result.put("status", launchStatus);
         result.put("items", items);
         result.put("succeeded", executions.countByStatus(launchId, "succeeded"));

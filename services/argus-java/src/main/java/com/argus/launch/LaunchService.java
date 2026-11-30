@@ -5,6 +5,8 @@ import com.argus.bridge.model.DatasetSnapshot;
 import com.argus.bridge.model.LangfuseCredentials;
 import com.argus.canonical.PythonJson;
 import com.argus.common.ApiException;
+import com.argus.credentials.CredentialCipher;
+import com.argus.credentials.LangfuseCredentialCodec;
 import com.argus.evaluation.EvaluatorBinding;
 import com.argus.evaluation.EvaluatorCatalog;
 import com.argus.evaluation.EvaluatorDefinition;
@@ -54,6 +56,7 @@ public class LaunchService {
     private final LangfuseBridgeClient bridge;
     private final LaunchRepository repository;
     private final DatasetSnapshotRepository snapshots;
+    private final LangfuseCredentialCodec credentialCodec;
     private final ObjectMapper mapper;
 
     public LaunchService(
@@ -64,6 +67,7 @@ public class LaunchService {
             LangfuseBridgeClient bridge,
             LaunchRepository repository,
             DatasetSnapshotRepository snapshots,
+            LangfuseCredentialCodec credentialCodec,
             ObjectMapper mapper) {
         this.agentRepository = agentRepository;
         this.versionRepository = versionRepository;
@@ -72,6 +76,7 @@ public class LaunchService {
         this.bridge = bridge;
         this.repository = repository;
         this.snapshots = snapshots;
+        this.credentialCodec = credentialCodec;
         this.mapper = mapper;
     }
 
@@ -86,6 +91,19 @@ public class LaunchService {
                 return toView(existing.get(), true);
             }
         }
+
+        // 每轮评测必须绑定一个 Langfuse：A 不再读环境凭据，读数据集与后续同步都靠它。
+        if (credentials == null) {
+            throw ApiException.badRequest(
+                    "LANGFUSE_CREDENTIAL_REQUIRED",
+                    "创建评测必须绑定 Langfuse 凭据（X-Langfuse-Base-Url / Public-Key / Secret-Key）");
+        }
+        if (!credentialCodec.available()) {
+            throw ApiException.conflict(
+                    "CREDENTIAL_KEY_UNAVAILABLE",
+                    "未配置 ARGUS_CREDENTIAL_KEY，无法加密保存 Langfuse 凭据");
+        }
+        CredentialCipher.Sealed sealed = credentialCodec.seal(credentials);
 
         // 身份检查放在最前：身份不可用是环境问题，不该等到查完 Agent 才暴露，
         // 也不该因为"Agent 恰好不存在"而给出误导性的 404。
@@ -165,6 +183,10 @@ public class LaunchService {
                 String.valueOf(asMap(contractDigests.get("quality_policy")).get("digest")),
                 String.valueOf(asMap(contractDigests.get("aggregation_comparison")).get("digest")),
                 blankToNull(request.idempotencyKey()),
+                sealed.ciphertext(),
+                sealed.nonce(),
+                credentials.baseUrl(),
+                credentials.projectId(),
                 OffsetDateTime.now(ZoneOffset.UTC));
 
         try {

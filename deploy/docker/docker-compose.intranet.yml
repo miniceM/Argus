@@ -4,9 +4,10 @@ name: argus-intranet
 #
 # 用法（在 deploy/docker 目录）：
 #   cp .env.example .env
-#   cp argus-bridge.env.example argus-bridge.env
-#   # 填 POSTGRES_PASSWORD / ARGUS_CREDENTIAL_KEY / Langfuse 凭据
+#   # 只填 POSTGRES_PASSWORD / ARGUS_CREDENTIAL_KEY / ARGUS_BUILD_ID
 #   docker compose up -d
+#
+# Langfuse 凭据不写在 env：部署后在前端「连接与凭据」页填写，按每轮评测绑定。
 #
 # 镜像名由 .env 里的 ARGUS_*_IMAGE 控制；镜像需先在构建机构建好（见 docs/deployment/docker-intranet.md）。
 
@@ -29,13 +30,11 @@ services:
 
   argus-bridge:
     image: ${ARGUS_BRIDGE_IMAGE:-argus/langfuse-bridge:0.1.0}
-    env_file:
-      - ./argus-bridge.env
     environment:
       TZ: Asia/Shanghai
     ports:
-      # 只绑本机：Bridge 无入站鉴权，不能直接对外。
-      - "127.0.0.1:8099:8099"
+      # 只绑本机：Bridge 无入站鉴权，且不再保存 Langfuse 凭据（由 B 透传）。
+      - "127.0.0.1:50017:8099"
     restart: unless-stopped
 
   argus-java:
@@ -59,7 +58,7 @@ services:
         condition: service_started
     ports:
       # 只绑本机：正常入口是前端 Nginx 的 /api 反代。
-      - "127.0.0.1:8090:8090"
+      - "127.0.0.1:50016:8090"
     restart: unless-stopped
 
   argus-web:
@@ -72,7 +71,8 @@ services:
       argus-java:
         condition: service_started
     ports:
-      - "${ARGUS_WEB_PORT:-8080}:80"
+      # 唯一对外入口
+      - "${ARGUS_WEB_PORT:-50015}:80"
     restart: unless-stopped
 
 volumes:

@@ -1,8 +1,10 @@
 package com.argus.execution;
 
 import com.argus.bridge.LangfuseBridgeClient;
+import com.argus.bridge.model.LangfuseCredentials;
 import com.argus.bridge.model.ScoreList;
 import com.argus.bridge.model.ScoreRow;
+import com.argus.credentials.LangfuseCredentialCodec;
 import com.argus.evaluation.BuiltinExecutors;
 import com.argus.evaluation.EvaluatorBinding;
 import com.argus.evaluation.QualityJudge;
@@ -42,6 +44,7 @@ public class LaunchScoringService {
     private final LaunchRepository launches;
     private final ExecutionRepository executions;
     private final LangfuseBridgeClient bridge;
+    private final LangfuseCredentialCodec credentialCodec;
     private final ObjectMapper mapper;
 
     public LaunchScoringService(
@@ -51,6 +54,7 @@ public class LaunchScoringService {
             LaunchRepository launches,
             ExecutionRepository executions,
             LangfuseBridgeClient bridge,
+            LangfuseCredentialCodec credentialCodec,
             ObjectMapper mapper) {
         this.executors = executors;
         this.judge = judge;
@@ -58,6 +62,7 @@ public class LaunchScoringService {
         this.launches = launches;
         this.executions = executions;
         this.bridge = bridge;
+        this.credentialCodec = credentialCodec;
         this.mapper = mapper;
     }
 
@@ -194,17 +199,31 @@ public class LaunchScoringService {
         if (managed.isEmpty()) {
             return;
         }
+        // 托管评分从 Langfuse 读，必须用本轮绑定的凭据；没有绑定就不采纳（缺证据）。
+        LaunchRepository.LaunchRow launch = launches.findById(launchId).orElse(null);
+        if (launch == null) {
+            return;
+        }
+        LangfuseCredentials credentials = credentialCodec.open(
+                launch.langfuseCiphertext(), launch.langfuseNonce());
+        if (credentials == null) {
+            return;
+        }
         for (ExecutionRepository.ItemRow item : executions.itemsOf(launchId)) {
             if (!"succeeded".equals(item.status()) || item.traceId() == null || item.traceId().isBlank()) {
                 continue;
             }
             for (Map<String, Object> binding : managed) {
-                adoptOne(launchId, item, binding);
+                adoptOne(launchId, item, binding, credentials);
             }
         }
     }
 
-    private void adoptOne(String launchId, ExecutionRepository.ItemRow item, Map<String, Object> binding) {
+    private void adoptOne(
+            String launchId,
+            ExecutionRepository.ItemRow item,
+            Map<String, Object> binding,
+            LangfuseCredentials credentials) {
         String evaluatorId = String.valueOf(binding.get("id"));
         Map<String, Object> params = asMap(binding.get("params"));
         String scoreName = params.get("score_name") == null
@@ -212,7 +231,7 @@ public class LaunchScoringService {
                 : String.valueOf(params.get("score_name"));
         String ruleId = params.get("rule_id") == null ? null : String.valueOf(params.get("rule_id"));
         try {
-            ScoreList scores = bridge.scores(item.traceId(), null, scoreName, "EVAL", 50);
+            ScoreList scores = bridge.scores(item.traceId(), null, scoreName, "EVAL", 50, credentials);
             List<ScoreRow> rows = scores == null || scores.scores() == null ? List.of() : scores.scores();
             ScoreRow match = null;
             for (ScoreRow row : rows) {

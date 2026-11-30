@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.config import Settings  # noqa: E402
 from app.credentials import CredentialHeaderError, RequestCredentials, from_headers  # noqa: E402
 from app.gateway import BridgeError, LangfuseGateway  # noqa: E402
 from app.main import app, get_gateway  # noqa: E402
@@ -77,13 +76,20 @@ def test_incomplete_credential_headers_return_400():
     assert response.json()["error"]["code"] == "INVALID_CREDENTIAL_HEADERS"
 
 
-def _settings() -> Settings:
-    return Settings(
+def test_missing_all_credentials_return_400():
+    """Bridge 不读环境变量：三个头全缺也必须明确拒绝。"""
+    with TestClient(app) as client:
+        response = client.get("/api/v1/connection")
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "LANGFUSE_CREDENTIAL_REQUIRED"
+
+
+def _credentials() -> RequestCredentials:
+    return RequestCredentials(
         base_url="https://lf.example",
         public_key="pk-1",
         secret_key="sk-1",
         project_id="p-1",
-        timeout_seconds=5,
     )
 
 
@@ -97,7 +103,7 @@ def test_otlp_projection_posts_with_basic_auth_and_ingestion_version():
         captured["body"] = request.content
         return httpx.Response(202)
 
-    gateway = LangfuseGateway(_settings(), otlp_transport=httpx.MockTransport(handler))
+    gateway = LangfuseGateway(_credentials(), otlp_transport=httpx.MockTransport(handler))
     status = gateway.post_otlp(b"\x08\x01")
 
     assert status == 202
@@ -109,7 +115,7 @@ def test_otlp_projection_posts_with_basic_auth_and_ingestion_version():
 
 def test_otlp_projection_maps_upstream_auth_failure():
     gateway = LangfuseGateway(
-        _settings(), otlp_transport=httpx.MockTransport(lambda request: httpx.Response(401))
+        _credentials(), otlp_transport=httpx.MockTransport(lambda request: httpx.Response(401))
     )
     with pytest.raises(BridgeError) as exc:
         gateway.post_otlp(b"payload")
@@ -117,7 +123,7 @@ def test_otlp_projection_maps_upstream_auth_failure():
 
 
 def test_otlp_projection_rejects_empty_and_oversized_payload():
-    gateway = LangfuseGateway(_settings(), otlp_transport=httpx.MockTransport(lambda r: httpx.Response(202)))
+    gateway = LangfuseGateway(_credentials(), otlp_transport=httpx.MockTransport(lambda r: httpx.Response(202)))
     with pytest.raises(BridgeError) as empty:
         gateway.post_otlp(b"")
     assert empty.value.code == "EMPTY_OTLP_PAYLOAD"

@@ -157,6 +157,14 @@ ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_sync_mode VARC
 -- Langfuse v4 的实验 id：experiments/results?c=<id> 用它拼链接
 ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_experiment_id VARCHAR(64);
 
+-- 每轮评测绑定的 Langfuse 连接：pk/sk 用 AES-GCM 加密随 Launch 冻结，
+-- 后台同步与 Managed 采纳解密后透传给 A（A 不再读环境凭据）。
+-- base_url / project_id 是非密文标识，仅用于拼深链与展示。
+ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_ciphertext VARCHAR(8000);
+ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_nonce VARCHAR(64);
+ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_base_url VARCHAR(2000);
+ALTER TABLE experiment_launches ADD COLUMN IF NOT EXISTS langfuse_project_id VARCHAR(200);
+
 -- 不可变数据集快照修订：同一 digest 只存一份。
 -- Launch 只引用 snapshot_digest；即使 Langfuse 上的数据集后来被改，这一轮到底用了哪份内容仍可追溯。
 CREATE TABLE IF NOT EXISTS dataset_snapshots (

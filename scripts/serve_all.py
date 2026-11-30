@@ -181,16 +181,13 @@ def build_id() -> str:
 
 def start_all(processes: list[tuple[str, subprocess.Popen]], env_file: dict[str, str]) -> None:
     # --- A：Bridge（唯一持有 Langfuse SDK / 唯一出网口）---
-    bridge_env_extra: dict[str, str] = {}
-    for key in ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_PROJECT_ID"):
-        if env_file.get(key):
-            bridge_env_extra[key] = env_file[key]
+    # 不再注入 Langfuse 凭据：每轮评测由 B 加密保存并随请求透传（X-Langfuse-*）。
     spawn(
         processes,
         "bridge",
         [str(UVICORN), "app.main:app", "--host", "127.0.0.1", "--port", str(BRIDGE_PORT),
          "--log-level", "warning"],
-        child_env(bridge_env_extra),
+        child_env({}),
         BRIDGE_DIR,
     )
 
@@ -237,17 +234,14 @@ def cleanup(processes: list[tuple[str, subprocess.Popen]]) -> None:
 
 
 def verify(env_file: dict[str, str]) -> bool:
-    """逐层验收：三进程存活、链路贯通、真机 Langfuse 可达。"""
-    dataset = env_file.get("LANGFUSE_DATASET", "argus-smoke")
+    """逐层验收：三进程存活、链路贯通。Langfuse 连接需前端填凭据后手动验。"""
 
-    # (层级, 说明, URL, 判定函数) —— 必需项失败即判红；真机项失败只警告。
+    # (层级, 说明, URL, 判定函数) —— 必需项失败即判红。
+    # Langfuse 相关验收不再放这里：A 已不持有凭据，必须由前端 /connection 填好后手动验。
     checks: list[tuple[str, str, str, str, bool]] = [
         ("A", "Bridge /healthz", f"{BRIDGE_URL}/healthz", "status_ok", True),
-        ("A→Langfuse", "Bridge /connection（真机凭据）", f"{BRIDGE_URL}/api/v1/connection", "verified", False),
         ("B", "Java /api/v1/bridge/health", f"{JAVA_URL}/api/v1/bridge/health", "status_ok", True),
         ("B→A", "Java 上游健康（透传 A）", f"{JAVA_URL}/api/v1/bridge/health/upstream", "configured", True),
-        ("B→A→Langfuse", "Java connection（经 A 真机）", f"{JAVA_URL}/api/v1/bridge/connection", "verified", False),
-        ("B→A→Langfuse", f"数据集快照 {dataset}", f"{JAVA_URL}/api/v1/bridge/datasets/{dataset}", "items", False),
         ("B 业务", "Agent 注册表", f"{JAVA_URL}/api/v1/agents", "json", True),
         ("B 业务", "评测器目录", f"{JAVA_URL}/api/v1/evaluators", "json", True),
         ("B 业务", "凭据库（需 CREDENTIAL_KEY）", f"{JAVA_URL}/api/v1/credentials", "json", True),
@@ -297,8 +291,8 @@ def verify(env_file: dict[str, str]) -> bool:
             mark = "WARN"  # 真机项：凭据/网络临时不可用时，不影响三模块本身的判定
         print(f"  [{mark}] {layer:<16} {label:<34} {detail}")
 
-    print("\n  说明：WARN 仅出现在依赖真机 Langfuse 的检查项（凭据失效 / 网络不通 / 数据集未建），")
-    print("        不代表 A/B/前端 三者异常；必需项全 OK 即视为可验收。")
+    print("\n  说明：A 不再读取环境凭据；Langfuse 连接与数据集验收请在前端 /connection 填写凭据后进行。")
+    print("        这里只验证三模块与它们之间的链路，必需项全 OK 即视为可验收。")
     return all_required_ok
 
 
@@ -321,7 +315,7 @@ def print_access(env_file: dict[str, str]) -> None:
     print(f"    A 健康   {BRIDGE_URL}/healthz")
     print(f"    B 健康   {JAVA_URL}/api/v1/bridge/health")
     print(f"    B→A      {JAVA_URL}/api/v1/bridge/health/upstream")
-    print("\n  前端默认不填凭据即可用：Bridge 在三个 X-Langfuse-* 头都缺时回退到自身 .env.langfuse 配置。")
+    print("\n  A 不再保存 Langfuse 凭据：请先在前端 /connection 填写地址与 pk/sk，再发起评测。")
     print("  日志：" + ", ".join(str(log_path(n)) for n in PORTS))
     print("\n  按 Ctrl-C 停止全部三个服务。")
 

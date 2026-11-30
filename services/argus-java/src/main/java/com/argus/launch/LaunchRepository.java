@@ -31,6 +31,10 @@ public class LaunchRepository {
             String qualityPolicyDigest,
             String aggregationDigest,
             String idempotencyKey,
+            String langfuseCiphertext,
+            String langfuseNonce,
+            String langfuseBaseUrl,
+            String langfuseProjectId,
             OffsetDateTime createdAt) {
     }
 
@@ -47,8 +51,10 @@ public class LaunchRepository {
                   (id, name, status, quality_conclusion, agent_id, agent_version, agent_version_id,
                    dataset_name, dataset_version, dataset_id, snapshot_digest, environment,
                    manifest_json, manifest_digest, measurement_digest, quality_policy_digest,
-                   aggregation_digest, idempotency_key, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   aggregation_digest, idempotency_key,
+                   langfuse_ciphertext, langfuse_nonce, langfuse_base_url, langfuse_project_id,
+                   created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 row.id(),
                 row.name(),
@@ -68,6 +74,10 @@ public class LaunchRepository {
                 row.qualityPolicyDigest(),
                 row.aggregationDigest(),
                 row.idempotencyKey(),
+                row.langfuseCiphertext(),
+                row.langfuseNonce(),
+                row.langfuseBaseUrl(),
+                row.langfuseProjectId(),
                 row.createdAt());
     }
 
@@ -157,6 +167,10 @@ public class LaunchRepository {
                 rs.getString("quality_policy_digest"),
                 rs.getString("aggregation_digest"),
                 rs.getString("idempotency_key"),
+                rs.getString("langfuse_ciphertext"),
+                rs.getString("langfuse_nonce"),
+                rs.getString("langfuse_base_url"),
+                rs.getString("langfuse_project_id"),
                 rs.getObject("created_at", OffsetDateTime.class));
     }
 }

@@ -26,6 +26,7 @@ class BaselineServiceTest {
                 "launch-1", "jarvis-v2", status, "pass", agent, "v2", "ver-1",
                 "ds", "ds-ver", "ds-id", "digest", env,
                 "{}", "manifest-digest", "measurement", "policy", "aggregation", null,
+                null, null, null, null,
                 OffsetDateTime.now());
     }
 

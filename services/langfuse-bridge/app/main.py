@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import Body, Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
-from .config import Settings, load_settings
+from .config import load_settings
 from .credentials import CredentialHeaderError, RequestCredentials, from_headers
 from .gateway import BRIDGE_VERSION, BridgeError, LangfuseGateway
 from .models import (
@@ -28,14 +28,10 @@ logger = logging.getLogger("langfuse_bridge")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    settings = load_settings()
-    app.state.settings = settings
-    app.state.gateway = LangfuseGateway(settings)
-    logger.info("langfuse bridge started configured=%s base_url=%s", settings.configured, settings.base_url)
-    try:
-        yield
-    finally:
-        app.state.gateway.close()
+    # 不再持有任何 Langfuse 连接：凭据由 B 随每次请求透传，请求结束即释放。
+    app.state.settings = load_settings()
+    logger.info("langfuse bridge started credential_mode=per_request")
+    yield
 
 
 app = FastAPI(
@@ -46,37 +42,39 @@ app = FastAPI(
 )
 
 
-def request_credentials(request: Request) -> RequestCredentials | None:
-    """按请求解析连接凭据；三个头都缺时返回 None，沿用服务端环境配置。"""
+def require_credentials(request: Request) -> RequestCredentials:
+    """解析并强制要求请求凭据。
+
+    Bridge 不读环境变量、不落盘、不跨请求复用——缺头就直接拒绝，
+    避免"某次忘了传头，结果把数据写到了 A 项目"这种静默错误。
+    """
     try:
-        return from_headers(request.headers.get)
+        credentials = from_headers(request.headers.get)
     except CredentialHeaderError as exc:
         raise BridgeError("INVALID_CREDENTIAL_HEADERS", str(exc), 400) from None
+    if credentials is None:
+        raise BridgeError(
+            "LANGFUSE_CREDENTIAL_REQUIRED",
+            "缺少 X-Langfuse-Base-Url / X-Langfuse-Public-Key / X-Langfuse-Secret-Key；"
+            "Bridge 不再读取环境凭据",
+            400,
+        )
+    return credentials
 
 
 def get_gateway(
     request: Request,
-    credentials: RequestCredentials | None = Depends(request_credentials),
+    credentials: RequestCredentials = Depends(require_credentials),
 ) -> Iterator[LangfuseGateway]:
-    """有请求凭据时按请求构造（用完即关）；否则复用环境配置的共享实例。"""
-    if credentials is None:
-        yield request.app.state.gateway
-        return
-
-    base = request.app.state.settings
-    scoped = LangfuseGateway(
-        Settings(
-            base_url=credentials.base_url,
-            public_key=credentials.public_key,
-            secret_key=credentials.secret_key,
-            project_id=credentials.project_id,
-            timeout_seconds=base.timeout_seconds,
-        )
+    """按请求构造 gateway，用完即关：凭据生命周期与请求一致。"""
+    gateway = LangfuseGateway(
+        credentials,
+        timeout_seconds=request.app.state.settings.timeout_seconds,
     )
     try:
-        yield scoped
+        yield gateway
     finally:
-        scoped.close()
+        gateway.close()
 
 
 @app.exception_handler(BridgeError)
@@ -97,9 +95,15 @@ async def unhandled_error_handler(_: Request, exc: Exception) -> JSONResponse:
     )
 
 
-@app.get("/healthz", response_model=HealthResponse, summary="存活与配置状态（不访问 Langfuse）")
-def healthz(gateway: LangfuseGateway = Depends(get_gateway)) -> HealthResponse:
-    return HealthResponse(status="ok", bridge_version=BRIDGE_VERSION, configured=gateway.configured)
+@app.get("/healthz", response_model=HealthResponse, summary="存活状态（不访问 Langfuse，不校验凭据）")
+def healthz() -> HealthResponse:
+    # 存活探针不能依赖任何一次请求的凭据；凭据是否有效由各业务端点自己报错。
+    return HealthResponse(
+        status="ok",
+        bridge_version=BRIDGE_VERSION,
+        configured=True,
+        credential_mode="per_request",
+    )
 
 
 @app.get("/api/v1/connection", response_model=ConnectionResponse, summary="校验凭据与目标 project")

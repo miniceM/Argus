@@ -1,5 +1,7 @@
 package com.argus.execution;
 
+import com.argus.support.LangfuseHeaders;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -224,7 +226,7 @@ class LaunchExecutionTest {
         body.put("environment", "poc");
         body.put("idempotency_key", idempotencyKey);
 
-        String response = mockMvc.perform(post("/api/v1/experiment-launches")
+        String response = mockMvc.perform(LangfuseHeaders.apply(post("/api/v1/experiment-launches"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(body)))
                 .andExpect(status().isCreated())

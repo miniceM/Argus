@@ -7,17 +7,19 @@
 
 ## 1. 镜像清单
 
-| 镜像 | 构建上下文 | 运行端口 | 说明 |
-|---|---|---|---|
-| `argus/argus-java:0.1.0` | `services/argus-java` | 8090 | 多阶段：Maven 打包 → JRE 运行 |
-| `argus/argus-web:0.1.0` | `services/argus-web` | 80 | 多阶段：Vite 构建 → Nginx；`/api` 反代到 B |
-| `argus/langfuse-bridge:0.1.0` | `services/langfuse-bridge` | 8099 | Python 3.13 + uvicorn；唯一出网口 |
+| 镜像 | 构建上下文 | 容器端口 | 宿主机端口 | 说明 |
+|---|---|---|---|---|
+| `argus/argus-java:0.1.0` | `services/argus-java` | 8090 | 50016（本机） | 多阶段：Maven 打包 → JRE 运行 |
+| `argus/argus-web:0.1.0` | `services/argus-web` | 80 | 50015（对外） | 多阶段：Vite 构建 → Nginx；`/api` 反代到 B |
+| `argus/langfuse-bridge:0.1.0` | `services/langfuse-bridge` | 8099 | 50017（本机） | Python 3.13 + uvicorn；唯一出网口 |
+
+容器端口不变，宿主端口由 compose 映射；改端口不影响镜像。
 
 配套文件：
 
 - `deploy/docker/docker-compose.intranet.yml`：PostgreSQL + 三服务
 - `deploy/docker/.env.example`：数据库密码、凭据密钥、镜像 tag
-- `deploy/docker/argus-bridge.env.example`：Langfuse 凭据
+- `deploy/docker/deploy.sh`：一键部署/验收/备份/升级
 
 ## 2. 构建机要求
 
@@ -142,12 +144,12 @@ RUN pip install --no-index --find-links=./wheels -r requirements.txt
 
 ## 5. 运行
 
-> **完整部署流程（导入镜像 → 配置 → 启动 → 验收 → 备份/升级/回滚）见
-> [`intranet-deploy.md`](./intranet-deploy.md)**。一键脚本：
+> **完整部署（导入镜像 → 配置 → 启动 → 验收 → 运维）见
+> [`intranet-deploy.md`](./intranet-deploy.md)**。一键：
 
 ```bash
 cd deploy/docker
-./deploy.sh install --images /opt/argus/argus-images-0.1.0.tar.gz --port 8080
+./deploy.sh install --images /opt/argus/argus-images-0.1.0.tar.gz
 ```
 
 手工方式（脚本不可用时排障）：
@@ -155,30 +157,26 @@ cd deploy/docker
 ```bash
 cd deploy/docker
 cp .env.example .env
-cp argus-bridge.env.example argus-bridge.env
-
-# 必填：
-#   .env               POSTGRES_PASSWORD / ARGUS_CREDENTIAL_KEY（openssl rand -base64 32）
-#                      ARGUS_BUILD_ID（不能是 dev/latest）
-#   argus-bridge.env   LANGFUSE_BASE_URL / PUBLIC_KEY / SECRET_KEY
-
+# 只填三项：POSTGRES_PASSWORD / ARGUS_CREDENTIAL_KEY / ARGUS_BUILD_ID
 docker compose up -d
-docker compose ps
 ```
 
-访问 `http://<内网主机>:8080`（`ARGUS_WEB_PORT` 可改）。
+访问 `http://<内网主机>:50015`。
 
-拓扑：
+> **Langfuse 凭据不在 env 里**：部署后到前端「连接与凭据」页填写，按每轮评测绑定。
+> A 不再读任何 `LANGFUSE_*` 环境变量；后台同步由 B 从该轮 Launch 解密后透传。
+
+拓扑（宿主机端口）：
 
 ```
-浏览器 → argus-web(Nginx:80/8080) ──/api──→ argus-java(8090) ──→ argus-bridge(8099) ──→ Langfuse
-                                             └──→ postgres(5432)
+浏览器 → argus-web(:50015) ──/api──→ argus-java(:50016) ──→ argus-bridge(:50017) ──→ Langfuse
+                                        └──→ postgres(5432)
 ```
 
 端口暴露策略（compose 已按此配置）：
 
-- `argus-web`：对外（`0.0.0.0:8080`）
-- `argus-java` / `argus-bridge`：只绑 `127.0.0.1`。两者都**没有入站鉴权**，不要直接对外。
+- `argus-web`：对外（`0.0.0.0:50015`）
+- `argus-java` / `argus-bridge`：只绑 `127.0.0.1`（50016 / 50017）。两者都**没有入站鉴权**，不要直接对外。
 
 ## 6. 关键配置
 
@@ -189,7 +187,7 @@ docker compose ps
 | `ARGUS_BUILD_ID` | B | 是 | 运行身份；`dev`/`latest` 会被拒 |
 | `ARGUS_BRIDGE_BASE_URL` | B | 是 | compose 内为 `http://argus-bridge:8099` |
 | `ARGUS_LANGFUSE_SYNC_ENABLED` | B | 否 | 默认 true；关掉则需手动同步 |
-| `LANGFUSE_BASE_URL/PUBLIC_KEY/SECRET_KEY` | A | 是 | 缺任意一项则 A `configured=false` |
+| Langfuse 凭据 | 前端 | 是 | 在「连接与凭据」页填；每轮 Launch 加密保存，**A 不读 env** |
 | `ARGUS_JAVA_HOST/PORT` | Web | 否 | Nginx 反代目标，默认 `argus-java:8090` |
 
 `ARGUS_CREDENTIAL_KEY` 生成：
@@ -205,8 +203,8 @@ docker compose ps                     # 看 (healthy)
 docker compose logs -f argus-java
 docker compose exec argus-bridge python -c \
   "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8099/healthz').read().decode())"
-curl -s http://127.0.0.1:8090/api/v1/bridge/health
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/
+curl -s http://127.0.0.1:50016/api/v1/bridge/health
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:50015/
 ```
 
 常见问题：
@@ -216,7 +214,8 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/
 | 前端 502 | `argus-java` 未就绪或 `ARGUS_JAVA_HOST` 写错；先看 B 健康 |
 | B 启动即退出 | `ARGUS_CREDENTIAL_KEY` 格式非法；或 PG 未 healthy |
 | 冻结 Launch 报 `RUNNER_IDENTITY_UNAVAILABLE` | `ARGUS_BUILD_ID` 为空或 `dev/latest` |
-| 数据集/候选接口 503 | A 的 Langfuse 三项凭据缺失或错误 |
+| 页面提示 `LANGFUSE_CREDENTIAL_REQUIRED` | 未在「连接与凭据」填凭据（A 已不读环境变量） |
+| 页面提示 `CREDENTIAL_KEY_UNAVAILABLE` | B 的 `ARGUS_CREDENTIAL_KEY` 为空，无法加密保存凭据 |
 | 凭据页 503 | `ARGUS_CREDENTIAL_KEY` 为空 |
 | 页面刷新 404 | Nginx 未走 `try_files`（确认用的是 `nginx.conf.template`） |
 | Apple Silicon 构建后内网起不来 | 缺 `--platform linux/amd64`，产物架构不符 |

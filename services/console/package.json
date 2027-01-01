@@ -30,7 +30,7 @@
     "@axe-core/playwright": "^4.13.0",
     "@playwright/test": "^1.64.0",
     "@tailwindcss/vite": "^4.0.7",
-    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.2.0",
     "@types/node": "^26.6.5",
     "@types/react": "^19.0.10",
